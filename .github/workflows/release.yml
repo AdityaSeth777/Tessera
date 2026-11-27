@@ -1,0 +1,84 @@
+name: Release
+
+# Push a tag like v0.3.0 to publish a release and open a formula update in the Homebrew tap.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg and dependencies
+        run: |
+          brew install ffmpeg
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest
+
+      - name: Check the tag matches the app version
+        run: |
+          APP=$(python -c "import collage; print(collage.__version__)")
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$APP" != "$TAG" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match collage/__init__.py ($APP). Bump __version__ first."
+            exit 1
+          fi
+          echo "VERSION=$TAG" >> "$GITHUB_ENV"
+
+      - name: Build the release tarball
+        run: |
+          git archive --format=tar.gz --prefix="tessera-$VERSION/" -o "tessera-$VERSION.tar.gz" "$GITHUB_REF_NAME"
+          shasum -a 256 "tessera-$VERSION.tar.gz" | tee "tessera-$VERSION.tar.gz.sha256"
+          echo "SHA256=$(cut -d' ' -f1 "tessera-$VERSION.tar.gz.sha256")" >> "$GITHUB_ENV"
+
+      - name: Take the release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section."
+            exit 1
+          fi
+          printf '\n**Install or update with Homebrew**\n\n```sh\nbrew install adityaseth777/tap/tessera\nbrew upgrade tessera\n```\n' >> notes.md
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "tessera-$VERSION.tar.gz" "tessera-$VERSION.tar.gz.sha256" \
+            --title "Tessera $VERSION" --notes-file notes.md --verify-tag
+
+      - name: Open a formula update in the Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.TESSERA_BOT_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::TESSERA_BOT_TOKEN isn't set, so the tap wasn't updated. Update Formula/tessera.rb by hand."
+            exit 0
+          fi
+          URL="https://github.com/AdityaSeth777/Tessera/releases/download/$GITHUB_REF_NAME/tessera-$VERSION.tar.gz"
+          gh repo clone AdityaSeth777/homebrew-tap tap -- --depth 1
+          cd tap
+          git checkout -b "tessera-$VERSION"
+          sed -i '' -E "s|^  url \".*\"|  url \"$URL\"|; s|^  sha256 \"[0-9a-f]{64}\"|  sha256 \"$SHA256\"|" Formula/tessera.rb
+          # Old bottles belong to the previous version; the tap's CI builds new ones for this PR.
+          perl -0pi -e 's/\n  bottle do\n.*?\n  end\n//s' Formula/tessera.rb
+          git -c user.name="tessera-bot" -c user.email="tessera-bot@users.noreply.github.com" \
+            commit -am "tessera $VERSION"
+          git push origin "tessera-$VERSION"
+          gh pr create --title "tessera $VERSION" \
+            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). Once the bottle builds pass, add the \`pr-pull\` label to publish."

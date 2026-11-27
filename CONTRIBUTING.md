@@ -4,7 +4,7 @@ Thanks for helping. Tessera is a small project, so the process is light. These n
 
 ## Ground rules
 
-- **Everything stays on the user's machine.** No network calls, telemetry, CDNs or remote fonts. Media is never sent anywhere.
+- **Everything stays on the user's machine.** No telemetry, CDNs or remote fonts, and media is never sent anywhere. The only network request allowed is the update check in `collage/updates.py`, which runs only if the user opted in or clicked "Check now", and sends nothing but a request for the latest version number.
 - **Color is the product.** A change that makes colors slightly duller or drops HDR is a regression, even if the result looks fine at a glance.
 - **No frontend build step.** `static/` is plain HTML, CSS and ES modules that the browser loads directly. Please keep it that way.
 - Be kind. This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -71,6 +71,21 @@ Found a security problem? Report it privately as described in [SECURITY.md](SECU
 3. For UI changes, add a screenshot or short screen recording.
 4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 5. Write commit messages in the imperative ("Add carousel export", not "Added").
+
+## Releasing (maintainers)
+
+Only tagged releases reach users. Everything on `main` in between is unreleased.
+
+1. Set `__version__` in `collage/__init__.py` to the new version.
+2. In `CHANGELOG.md`, rename **Unreleased** to `## [X.Y.Z] - YYYY-MM-DD` and start a new empty **Unreleased** section.
+3. Merge to `main`, then tag and push:
+   ```sh
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+4. The **Release** workflow runs the tests, checks the tag matches `__version__`, publishes the GitHub release with the tarball and the CHANGELOG notes, and opens a PR in [homebrew-tap](https://github.com/AdityaSeth777/homebrew-tap) with the new URL and checksum.
+5. In that tap PR, wait for the bottle builds to pass, then add the `pr-pull` label. That publishes the bottles and merges the formula. Users get it with `brew upgrade tessera`.
+
+Download counts, stars and traffic are recorded daily on the `stats` branch.
 
 ## Reporting bugs
 

@@ -5,9 +5,15 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Added
+- Install with Homebrew: `brew install adityaseth777/tap/tessera`, then run `tessera`.
+- First-run setup in the terminal: choose the export folder, whether to check for updates, and whether Tessera runs on demand or in the background (`brew services`). Rerun it with `tessera setup`.
+- Settings dialog: change the export folder with the Finder folder picker, turn update checks on or off, or check now.
+- Optional update check. It asks GitHub for the latest version number only, and only if you turned it on or clicked "Check now".
+- "Show in Finder" after an export.
+- Running `tessera` again opens the copy that's already running, and Tessera moves to a free port if 5173 is taken.
 - MIT license, contributing guide, code of conduct, security policy, and issue and pull request templates.
 - Automated test suite and CI on macOS and Ubuntu.
-- Launch video and a rewritten README.
+- Launch video with an animated README preview, and a rewritten README.
 
 ### Changed
 - Renamed the project from local-collage to **Tessera**.

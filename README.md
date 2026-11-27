@@ -32,7 +32,7 @@ Tessera keeps the whole process on your Mac.
 
 - **HEIC stays HEIC.** Photos are decoded natively in Display P3 (via libheif), composited in P3, and re-encoded once. No JPEG round trip, so the "pop" survives.
 - **HDR is kept.** iPhone HDR gain maps carry through to Ultra HDR JPEG or Apple HDR HEIC export. Highlights glow on HDR screens. Standard viewers just see the normal SDR image.
-- **Zero uploads.** Photos never leave your machine. The server binds to `127.0.0.1` only.
+- **Zero uploads.** Photos never leave your machine. The server binds to `127.0.0.1` only. The only internet request Tessera can make is an optional update check, which you turn on or off during setup. It asks GitHub for the latest version number and nothing else.
 - **Mix anything.** HEIC, JPEG, PNG, TIFF, WebP, AVIF, plus MOV/MP4 — including iPhone HDR/HLG video.
 - **Videos play inside their tile.** A collage with clips exports as a video.
 - **Layouts for 1–10 tiles:** Auto layout (minimizes cropping), 106 templates, draggable dividers, freeform mode.
@@ -40,19 +40,32 @@ Tessera keeps the whole process on your Mac.
 
 ---
 
-## Quick start
+## Install
+
+With [Homebrew](https://brew.sh):
 
 ```sh
+brew install adityaseth777/tap/tessera
+tessera
+```
+
+The first `tessera` asks three things: where to save exports, whether to check for new versions, and whether to run only when you type `tessera` or always in the background. Then it opens the editor in your browser. Change these choices any time in **Settings** or with `tessera setup`.
+
+| | |
+| --- | --- |
+| Update | `brew upgrade tessera` |
+| Stop the background service | `brew services stop tessera` |
+| Uninstall | `brew uninstall tessera` (your library in `~/Library/Application Support/Tessera` and your exports stay) |
+
+### Run from source
+
+```sh
+git clone https://github.com/AdityaSeth777/Tessera.git
+cd Tessera
 ./start.sh
 ```
 
-Opens `http://127.0.0.1:5173`. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg`:
-
-```sh
-brew install ffmpeg
-```
-
-Xcode is not required. Exports go to `exports/`, imported media lives in `workspace/`.
+Opens `http://127.0.0.1:5173`. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg` (`brew install ffmpeg`). Xcode is not required. Exports go to `exports/` and imported media lives in `workspace/`, unless you change the export folder in Settings. Update with `git pull`.
 
 ---
 
@@ -969,6 +982,11 @@ Other protections:
 | POST | `/api/export` | `{ format, collage, longEdge, quality, video }` → `{ id }` |
 | GET | `/api/export/<id>` | Job status: `running` / `done` / `error`, `progress`, `file`, `path`, `hdr`, `headroom` |
 | GET | `/exports/<name>[?dl=1]` | Exported file (download when `dl=1`) |
+| GET | `/api/settings` | Export folder, update-check choice, run mode, install type |
+| POST | `/api/settings` | Save `{ exportDir?, autoUpdateCheck?, runMode?, setupDone? }` (JSON only) |
+| POST | `/api/settings/pick-folder` | Show the native Finder folder picker (macOS) → `{ path }` |
+| POST | `/api/reveal` | `{ file? }` → show an export in Finder, or open the export folder |
+| GET | `/api/update-check[?force=1]` | Latest GitHub release vs. this version (cached 6 h). Only called when the user opted in or clicked "Check now" |
 
 The export payload (`collage`), with every value normalized to the canvas:
 
@@ -1008,6 +1026,9 @@ Tessera/
 │   ├── color.py          ICC transforms, LUT builders, BT.2446A, HLG math
 │   ├── gainmap.py        Apple gain map reader, Ultra HDR + Apple HDR writers
 │   ├── render.py         placement, masks, still + video compositor
+│   ├── cli.py            the `tessera` command: first-run setup, run modes, port handling
+│   ├── settings.py       export folder, update-check choice, Finder picker
+│   ├── updates.py        optional check for a newer GitHub release
 │   └── assets/
 │       └── DisplayP3.icc  CC0 Display P3 profile (saucecontrol/Compact-ICC-Profiles)
 ├── static/

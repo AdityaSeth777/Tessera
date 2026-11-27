@@ -1,0 +1,8 @@
+# Left out of release tarballs (`git archive`), which is what Homebrew downloads.
+# Leading slashes matter: collage/assets/ (the P3 profile) must stay in.
+/assets/ export-ignore
+/tests/ export-ignore
+/.github/ export-ignore
+/pytest.ini export-ignore
+/requirements-dev.txt export-ignore
+/.gitattributes export-ignore
