@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -16,7 +17,8 @@ pillow_heif.register_heif_opener()
 Image.MAX_IMAGE_PIXELS = 400_000_000
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKSPACE = ROOT / "workspace"
+# Installed copies (Homebrew, Mac app) keep data outside the read-only install folder.
+WORKSPACE = Path(os.environ["TESSERA_HOME"]) if os.environ.get("TESSERA_HOME") else ROOT / "workspace"
 MEDIA_DIR = WORKSPACE / "media"
 CACHE_DIR = WORKSPACE / "cache"
 INDEX = MEDIA_DIR / "index.json"

@@ -1,4 +1,6 @@
+import logging
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -8,9 +10,10 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
+import flask.cli
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from collage import media, render
+from collage import __version__, media, render, settings, updates
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=str(ROOT / "static"), static_url_path="/static")
@@ -37,7 +40,62 @@ def index():
 
 @app.get("/api/capabilities")
 def capabilities():
-    return jsonify({"appleHdrHeic": render.gainmap.apple_writer_available()})
+    return jsonify({"app": "Tessera", "version": __version__, "install": settings.INSTALL,
+                    "canReveal": settings.can_pick_folder(),
+                    "appleHdrHeic": render.gainmap.apple_writer_available()})
+
+
+def _settings_view(s: dict) -> dict:
+    return {**s, "exportDirDisplay": settings.display_path(s["exportDir"]), "install": settings.INSTALL,
+            "canPickFolder": settings.can_pick_folder(), "suggestedExportDir": str(settings.SUGGESTED_EXPORT_DIR)}
+
+
+@app.get("/api/settings")
+def get_settings():
+    return jsonify(_settings_view(settings.load()))
+
+
+@app.post("/api/settings")
+def save_settings():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        abort(415)
+    try:
+        return jsonify(_settings_view(settings.save(body)))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/settings/pick-folder")
+def pick_folder():
+    if not settings.can_pick_folder():
+        abort(501)
+    path = settings.pick_folder(settings.load()["exportDir"])
+    return jsonify({"path": path, "display": settings.display_path(path) if path else None})
+
+
+@app.get("/api/update-check")
+def update_check():
+    return jsonify(updates.check(force=request.args.get("force") == "1"))
+
+
+@app.post("/api/reveal")
+def reveal_export():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        abort(415)
+    if not settings.can_pick_folder():
+        abort(501)
+    name = body.get("file")
+    if name is None:
+        render.EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["open", str(render.EXPORT_DIR)], check=False)
+        return jsonify({"ok": True})
+    target = render.EXPORT_DIR / os.path.basename(str(name))
+    if not target.is_file():
+        abort(404)
+    settings.reveal(target)
+    return jsonify({"ok": True})
 
 
 @app.get("/api/media")
@@ -100,7 +158,7 @@ def _run_export(jid, body):
         job["progress"] = p
 
     try:
-        render.EXPORT_DIR.mkdir(exist_ok=True)
+        render.EXPORT_DIR.mkdir(parents=True, exist_ok=True)
         fmt, payload = body["format"], body["collage"]
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         long_edge = int(body.get("longEdge", 4096))
@@ -114,7 +172,7 @@ def _run_export(jid, body):
             info = render.render_video(payload, fmt, long_edge, body.get("video", {}), out, progress,
                                        media.CACHE_DIR / f"export-{jid}.log")
             job.update(info)
-        job.update(status="done", progress=1.0, file=out.name, path=str(out),
+        job.update(status="done", progress=1.0, file=out.name, path=str(out), displayPath=settings.display_path(out),
                    size=out.stat().st_size, elapsed=time.time() - job["started"])
     except Exception as e:
         traceback.print_exc()
@@ -134,10 +192,21 @@ def export_file(name):
     return send_from_directory(render.EXPORT_DIR, name, as_attachment=request.args.get("dl") == "1")
 
 
-if __name__ == "__main__":
+def serve(open_browser: bool = True):
+    if settings.INSTALL != "source":
+        # End users don't need Werkzeug's per-request log or its "development server" warning.
+        logging.getLogger("werkzeug").setLevel(logging.ERROR)
+        flask.cli.show_server_banner = lambda *a, **k: None
+    settings.apply()
     media.load_index()
     url = f"http://127.0.0.1:{PORT}"
-    print(f"\n  Collage running at {url}\n  Exports are saved to {render.EXPORT_DIR}\n")
-    if not os.environ.get("NO_BROWSER"):
+    print(f"\n  Tessera {__version__} is running at {url}\n"
+          f"  Exports are saved to {settings.display_path(render.EXPORT_DIR)}\n"
+          f"  Press Ctrl+C to stop.\n", flush=True)
+    if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     app.run(host="127.0.0.1", port=PORT, threaded=True, debug=False)
+
+
+if __name__ == "__main__":
+    serve(open_browser=not os.environ.get("NO_BROWSER"))

@@ -1021,9 +1021,10 @@ function exportDialog() {
             h('b', {}, `Done — ${job.width}×${job.height}, ${mb} MB, ${job.elapsed.toFixed(1)}s`),
             job.hdr ? h('div', { class: 'hint' }, `HDR gain map embedded (${job.headroom}× headroom)`) : null,
             h('div', { class: 'row' },
-              h('a', { class: 'btn small', href: `/exports/${encodeURIComponent(job.file)}?dl=1`, download: job.file }, 'Download'),
-              h('a', { class: 'btn small', href: `/exports/${encodeURIComponent(job.file)}`, target: '_blank' }, 'Open')),
-            h('p', { class: 'hint' }, 'Also saved to:'), h('code', {}, job.path)));
+              caps.canReveal ? h('button', { class: 'small', onclick: () => revealExport(job.file) }, 'Show in Finder') : null,
+              h('a', { class: 'btn small', href: `/exports/${encodeURIComponent(job.file)}`, target: '_blank' }, 'Open'),
+              h('a', { class: 'btn small', href: `/exports/${encodeURIComponent(job.file)}?dl=1`, download: job.file }, 'Download')),
+            h('p', { class: 'hint' }, 'Saved to:'), h('code', {}, job.displayPath || job.path)));
           break;
         }
         if (job.status === 'error') {
@@ -1042,6 +1043,143 @@ function exportDialog() {
   modal(h('div', { class: 'modal' }, h('h1', {}, 'Export'),
     h('p', { class: 'sub' }, 'Rendered at full resolution on this Mac from the original files — HEIC stays HEIC until the final encode.'),
     body, h('div', { class: 'modal-foot' }, go)));
+}
+
+// ------------------------------------------------------------ settings, setup and updates
+
+const INSTALL_LABEL = { homebrew: 'installed with Homebrew', app: 'Mac app', source: 'running from source' };
+const DISMISSED_UPDATE_KEY = 'tessera.dismissedUpdate';
+
+const postJSON = async (url, body) => {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+};
+
+async function revealExport(file) {
+  try { await postJSON('/api/reveal', file ? { file } : {}); } catch (err) { toast(err.message, true); }
+}
+
+function copyButton(text) {
+  return h('button', { class: 'small', onclick: async (e) => {
+    try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { toast('Copy failed. Select the text instead.', true); }
+  } }, 'Copy');
+}
+
+function showBanner(...kids) {
+  const b = $('#banner');
+  b.innerHTML = '';
+  b.append(...kids, h('button', { class: 'ghost small close', title: 'Dismiss', onclick: hideBanner }, '✕'));
+  b.classList.remove('hidden');
+}
+function hideBanner() { $('#banner').classList.add('hidden'); }
+
+function updateResultView(r, { quiet = false } = {}) {
+  if (r.error) return h('p', { class: 'hint err-text' }, r.error);
+  if (!r.latest) return h('p', { class: 'hint' }, 'No releases published yet.');
+  if (!r.newer) return quiet ? null : h('p', { class: 'hint' }, `You have the latest version (${r.current}).`);
+  return h('div', { class: 'update-box' },
+    h('b', {}, `Tessera ${r.latest} is available`), h('span', { class: 'muted' }, ` (you have ${r.current})`),
+    h('div', { class: 'row' }, h('span', {}, 'Update with'), h('code', {}, r.upgrade), copyButton(r.upgrade),
+      h('a', { class: 'btn small', href: r.url, target: '_blank', rel: 'noopener' }, "What's new")));
+}
+
+async function autoUpdateCheck() {
+  try {
+    const r = await (await fetch('/api/update-check')).json();
+    if (!r.newer || localStorage.getItem(DISMISSED_UPDATE_KEY) === r.latest) return;
+    showBanner(h('span', {}, h('b', {}, `Tessera ${r.latest} is available.`), ' Update with '),
+      h('code', {}, r.upgrade), copyButton(r.upgrade),
+      h('a', { class: 'btn small', href: r.url, target: '_blank', rel: 'noopener' }, "What's new"),
+      h('button', { class: 'ghost small', onclick: () => { localStorage.setItem(DISMISSED_UPDATE_KEY, r.latest); hideBanner(); } }, 'Skip this version'));
+  } catch {}
+}
+
+async function settingsDialog() {
+  let s;
+  try { s = await (await fetch('/api/settings')).json(); } catch { toast('Could not reach the local server', true); return; }
+  const setup = !s.setupDone;
+  const draft = { exportDir: s.exportDir, display: s.exportDirDisplay, autoUpdateCheck: setup ? null : s.autoUpdateCheck };
+  const body = h('div');
+  let close;
+
+  const save = async (changes) => {
+    try { s = await postJSON('/api/settings', changes); Object.assign(draft, { exportDir: s.exportDir, display: s.exportDirDisplay }); return true; }
+    catch (err) { toast(err.message, true); return false; }
+  };
+
+  const folderRow = () => {
+    const shown = h('code', { class: 'path' }, draft.display);
+    const row = h('div', { class: 'row' }, shown);
+    if (s.canPickFolder) {
+      row.append(h('button', { class: 'small', onclick: async () => {
+        const r = await postJSON('/api/settings/pick-folder', {}).catch((err) => { toast(err.message, true); return {}; });
+        if (!r.path) return;
+        if (setup) { Object.assign(draft, { exportDir: r.path, display: r.display }); draw(); return; }
+        if (await save({ exportDir: r.path })) { toast('Export folder updated'); draw(); }
+      } }, 'Choose…'));
+      if (!setup) row.append(h('button', { class: 'ghost small', onclick: () => revealExport(null) }, 'Show in Finder'));
+    } else {
+      const input = h('input', { type: 'text', value: draft.exportDir, class: 'grow' });
+      row.replaceChildren(input, h('button', { class: 'small', onclick: async () => {
+        if (setup) { draft.exportDir = input.value; return; }
+        if (await save({ exportDir: input.value })) { toast('Export folder updated'); draw(); }
+      } }, setup ? 'Use this' : 'Save'));
+    }
+    return row;
+  };
+
+  const updatesSection = () => {
+    const result = h('div');
+    const sec = h('section', { class: 'set-sec' }, h('h3', {}, 'Updates'));
+    if (setup) {
+      sec.append(h('p', { class: 'hint' }, 'Check for new versions each time Tessera starts? It only asks GitHub for the latest version number. Your photos never leave this Mac.'));
+      const opt = (val, label) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'auto', checked: draft.autoUpdateCheck === val,
+        onchange: () => { draft.autoUpdateCheck = val; draw(); } }), label);
+      sec.append(opt(true, 'Yes, check when Tessera starts'), opt(false, "No, I'll check myself"));
+    } else {
+      sec.append(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.autoUpdateCheck, onchange: async (e) => {
+        if (await save({ autoUpdateCheck: e.target.checked })) toast(e.target.checked ? 'Tessera will check for updates when it starts' : 'Automatic update checks are off');
+      } }), 'Check for new versions when Tessera starts'),
+      h('p', { class: 'hint' }, 'Only asks GitHub for the latest version number. Nothing else is sent.'));
+      const btn = h('button', { class: 'small', onclick: async () => {
+        btn.disabled = true; btn.textContent = 'Checking…';
+        const r = await (await fetch('/api/update-check?force=1')).json().catch(() => ({ error: 'Check failed' }));
+        result.replaceChildren(updateResultView(r) || '');
+        btn.disabled = false; btn.textContent = 'Check now';
+      } }, 'Check now');
+      sec.append(h('div', { class: 'row' }, btn), result);
+    }
+    return sec;
+  };
+
+  const draw = () => {
+    body.innerHTML = '';
+    body.append(h('section', { class: 'set-sec' }, h('h3', {}, 'Exported collages'),
+      h('p', { class: 'hint' }, 'Exports are saved in this folder.'), folderRow()));
+    body.append(updatesSection());
+    if (s.install === 'homebrew') {
+      body.append(h('section', { class: 'set-sec' }, h('h3', {}, 'Running'),
+        h('p', { class: 'hint' }, s.runMode === 'background' ? 'Tessera runs in the background and starts at login.' : 'Tessera runs when you type tessera in Terminal.'),
+        h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Change with'), h('code', {}, 'tessera setup'), copyButton('tessera setup'))));
+    }
+    foot.replaceChildren(setup
+      ? h('button', { class: 'primary', disabled: draft.autoUpdateCheck === null, onclick: async () => {
+          if (await save({ exportDir: draft.exportDir, autoUpdateCheck: draft.autoUpdateCheck, setupDone: true })) {
+            hideBanner(); close(); toast('All set');
+            if (draft.autoUpdateCheck) autoUpdateCheck();
+          }
+        } }, 'Finish setup')
+      : h('button', { class: 'primary', onclick: () => close() }, 'Done'));
+  };
+
+  const foot = h('div', { class: 'modal-foot' });
+  draw();
+  close = modal(h('div', { class: 'modal settings' },
+    h('h1', {}, setup ? 'Set up Tessera' : 'Settings'),
+    h('p', { class: 'sub' }, `Tessera ${caps.version || ''} · ${INSTALL_LABEL[s.install] || s.install}`),
+    body, foot));
 }
 
 // ------------------------------------------------------------ wiring
@@ -1066,6 +1204,7 @@ $('#btnUndo').addEventListener('click', undo);
 $('#btnRedo').addEventListener('click', redo);
 $('#btnNew').addEventListener('click', () => startDialog({ fresh: true }));
 $('#btnExport').addEventListener('click', exportDialog);
+$('#btnSettings').addEventListener('click', settingsDialog);
 window.addEventListener('resize', () => renderStage());
 
 document.addEventListener('keydown', (e) => {
@@ -1108,5 +1247,14 @@ async function init() {
   updateUndo();
   render();
   if (first) startDialog({ fresh: true, first: true });
+  try {
+    const s = await (await fetch('/api/settings')).json();
+    if (!s.setupDone) {
+      showBanner(h('span', {}, h('b', {}, 'Finish setting up Tessera:'), ' choose where exports go and whether to check for updates.'),
+        h('button', { class: 'primary small', onclick: settingsDialog }, 'Set up'));
+    } else if (s.autoUpdateCheck) {
+      autoUpdateCheck();
+    }
+  } catch {}
 }
 init();
