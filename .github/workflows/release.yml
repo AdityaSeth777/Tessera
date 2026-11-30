@@ -72,9 +72,15 @@ jobs:
       - name: Create the release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
+        # Safe to re-run: reuse the draft if a previous attempt already made it (gh doesn't check with --draft).
         run: |
-          gh release create "$GITHUB_REF_NAME" "tessera-$VERSION.tar.gz" "tessera-$VERSION.tar.gz.sha256" \
-            --title "Tessera $VERSION" --notes-file notes.md --verify-tag --draft
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release upload "$GITHUB_REF_NAME" --clobber "tessera-$VERSION.tar.gz" "tessera-$VERSION.tar.gz.sha256"
+            gh release edit "$GITHUB_REF_NAME" --title "Tessera $VERSION" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "tessera-$VERSION.tar.gz" "tessera-$VERSION.tar.gz.sha256" \
+              --title "Tessera $VERSION" --notes-file notes.md --verify-tag --draft
+          fi
 
   # Tessera.app for Apple Silicon and Intel (built, signed ad hoc, verified, packed as DMGs).
   macapp:
@@ -143,7 +149,8 @@ jobs:
             "dist/Tessera-$VERSION-Intel.dmg" "dist/Tessera-$VERSION-Intel.dmg.sha256" \
             sources/*
           gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
-          if ! grep -q 'Tessera for Mac' notes.md; then
+          # Match this block's own heading (the CHANGELOG text may mention "Tessera for Mac" too).
+          if ! grep -qF '**Tessera for Mac (app)**' notes.md; then
             {
               printf '\n**Tessera for Mac (app)**\n\n'
               printf 'Download [Tessera-%s-AppleSilicon.dmg](https://github.com/%s/releases/download/%s/Tessera-%s-AppleSilicon.dmg) for Apple Silicon Macs or ' "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$VERSION"
@@ -228,10 +235,15 @@ jobs:
           git add "${FILES[@]}"
           git -c user.name="tessera-bot" -c user.email="tessera-bot@users.noreply.github.com" \
             commit -m "$TITLE"
-          git push origin "tessera-$VERSION"
-          CHECKS="CI tests the formula and builds bottles on Apple Silicon and Intel"
+          # --force and the open-PR check keep this step safe to re-run (each run makes a fresh commit).
+          git push --force origin "tessera-$VERSION"
+          CHECKS="CI tests the formula and builds a bottle on Apple Silicon (Homebrew skips Intel while it has no Intel bottles for ffmpeg and python@3.14)"
           if [ "$WITH_CASK" = true ]; then
-            CHECKS="$CHECKS, and audits and installs the cask on both"
+            CHECKS="$CHECKS, and audits and installs the cask on Apple Silicon and Intel"
           fi
-          gh pr create --repo AdityaSeth777/homebrew-tap --base main --head "tessera-$VERSION" --title "$TITLE" \
-            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). $CHECKS; when every check passes, the bottles are published and this PR merges itself."
+          if [ "$(gh pr view "tessera-$VERSION" --repo AdityaSeth777/homebrew-tap --json state --jq .state 2>/dev/null)" = OPEN ]; then
+            echo "The PR for tessera-$VERSION is already open; its branch was updated."
+          else
+            gh pr create --repo AdityaSeth777/homebrew-tap --base main --head "tessera-$VERSION" --title "$TITLE" \
+              --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). $CHECKS; when every check passes, the bottles are published and this PR merges itself."
+          fi

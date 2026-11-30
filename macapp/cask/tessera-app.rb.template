@@ -27,8 +27,8 @@ cask "tessera-app" do
   # (your photo library and settings) is shared with the `tessera` formula, so it is never removed here.
   zap trash: [
     "~/Library/Caches/in.adityaseth.tessera",
-    "~/Library/Logs/Tessera",
     "~/Library/HTTPStorages/in.adityaseth.tessera",
+    "~/Library/Logs/Tessera",
     "~/Library/Preferences/in.adityaseth.tessera.plist",
     "~/Library/Saved Application State/in.adityaseth.tessera.savedState",
     "~/Library/WebKit/in.adityaseth.tessera",

@@ -219,7 +219,7 @@ jobs (`gh run rerun <run-id> --failed`); the draft then publishes and the PR ope
 cancelled, do the same, or publish and update the tap by hand with
 `packaging/homebrew/generate_formula.py` and `cask/generate_cask.py`.
 
-In the tap, CI tests the formula and builds bottles, and a cask job audits the cask
+In the tap, CI tests the formula and builds the Apple Silicon bottle (test-bot skips Intel while homebrew/core has no Intel bottles for `ffmpeg` and `python@3.14`), and a cask job audits the cask
 (`brew audit --cask --strict --online`) and installs it on Apple Silicon and Intel. The PR
 publishes the bottles and merges itself only when all of them pass.
 
