@@ -259,9 +259,26 @@ def test_token_file_private_and_only_ours_removed(isolated_workspace, monkeypatc
     assert not path.exists()
 
 
-def test_busy_port_leaves_token_file_alone(isolated_workspace, monkeypatch):
+def test_busy_port_leaves_token_file_alone(isolated_workspace, monkeypatch, capsys):
     monkeypatch.setattr(server, "_port_free", lambda: False)
-    assert server._write_token_file() is None and not isolated_workspace.exists()
+    with pytest.raises(SystemExit) as e:
+        server.serve(open_browser=False)
+    assert e.value.code == 1 and "already in use" in capsys.readouterr().out
+    assert not isolated_workspace.exists()
+
+
+def test_server_skips_reverse_dns_lookup(monkeypatch):
+    """http.server's bind looks up 127.0.0.1 in DNS before listening; that can hang, so Tessera skips it."""
+    def boom(*a):
+        raise AssertionError("reverse DNS lookup")
+    monkeypatch.setattr(server.socket, "getfqdn", boom)
+    srv = server._Server("127.0.0.1", 0, server.app)
+    try:
+        assert srv.server_name == "127.0.0.1" and srv.server_port == srv.server_address[1] > 0
+        with socket.create_connection(("127.0.0.1", srv.server_port), timeout=2):
+            pass  # listening already
+    finally:
+        srv.server_close()
 
 
 def _serve_output(monkeypatch, capsys, install, **kw):
@@ -270,11 +287,10 @@ def _serve_output(monkeypatch, capsys, install, **kw):
     monkeypatch.setattr(server, "_port_free", lambda: True)
     monkeypatch.setattr(server.atexit, "register", lambda f: None)
     monkeypatch.setattr(server.signal, "signal", lambda *a: None)
-    monkeypatch.setattr(server.app, "run", lambda **k: None)
+    monkeypatch.setattr(server, "_Server", lambda *a, **k: type("S", (), {"serve_forever": lambda self: None})())
     monkeypatch.setattr(server.threading, "Timer", lambda delay, fn: type("T", (), {"start": lambda self: fn()})())
     monkeypatch.setattr(server.webbrowser, "open", opened.append)
     monkeypatch.setattr(server.logging.getLogger("werkzeug"), "level", server.logging.getLogger("werkzeug").level)
-    monkeypatch.setattr(server.flask.cli, "show_server_banner", server.flask.cli.show_server_banner)
     server.serve(**kw)
     return capsys.readouterr().out, opened
 

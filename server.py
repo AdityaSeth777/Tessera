@@ -7,6 +7,7 @@ import re
 import secrets
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,8 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-import flask.cli
 from flask import Flask, abort, jsonify, redirect, request, send_from_directory
+from werkzeug.serving import ThreadedWSGIServer
 
 from collage import __version__, media, render, settings, updates
 
@@ -339,10 +340,19 @@ def _port_free() -> bool:
             return False
 
 
-def _write_token_file() -> Path | None:
-    # Never overwrite the file of a server that already holds the port: this one is about to fail to start.
-    if not _port_free():
-        return None
+class _Server(ThreadedWSGIServer):
+    """Werkzeug's threaded server without http.server's reverse DNS lookup of 127.0.0.1.
+
+    HTTPServer.server_bind() calls socket.getfqdn() between bind() and listen(). On some networks (and on
+    GitHub's macOS 26 runners) that lookup hangs for many seconds, and every connection is refused meanwhile."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def _write_token_file() -> Path:
+    # Only called once this server holds the port, so it never overwrites a running server's file.
     path = token_path()
     if not path.parent.exists():
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -364,7 +374,7 @@ def remove_token_file():
 
 
 def _exit_on_signal(*_):
-    raise SystemExit(0)  # unwinds app.run, so the token file is removed
+    raise SystemExit(0)  # unwinds serve_forever, so the token file is removed
 
 
 class _HideToken(logging.Filter):
@@ -379,17 +389,17 @@ class _HideToken(logging.Filter):
 
 def serve(open_browser: bool = True, background: bool = False):
     if settings.INSTALL != "source":
-        # End users don't need Werkzeug's per-request log or its "development server" warning.
+        # End users don't need Werkzeug's per-request log.
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
-        flask.cli.show_server_banner = lambda *a, **k: None
     else:
         logging.getLogger("werkzeug").addFilter(_HideToken())
-    token_file = _write_token_file()  # first, so a new data folder is created private (0700)
-    if token_file is None:
+    if not _port_free():
         print(f"\n  Port {PORT} is already in use by another program, so Tessera can't start on it.\n"
               f"  Close that program, or start Tessera on another port, for example: PORT={PORT + 1} ./start.sh\n",
               flush=True)
         sys.exit(1)
+    srv = _Server("127.0.0.1", PORT, app)  # bound and listening from here on
+    token_file = _write_token_file()  # creates a new data folder private (0700)
     settings.apply()
     media.load_index()
     url = f"http://127.0.0.1:{PORT}"
@@ -410,7 +420,7 @@ def serve(open_browser: bool = True, background: bool = False):
     if open_browser and token_file:
         threading.Timer(1.0, lambda: webbrowser.open(f"{url}/?token={TOKEN}")).start()
     try:
-        app.run(host="127.0.0.1", port=PORT, threaded=True, debug=False)
+        srv.serve_forever()  # Werkzeug's version returns on Ctrl+C and closes the socket
     finally:
         remove_token_file()
 
