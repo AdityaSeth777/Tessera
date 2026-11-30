@@ -192,7 +192,7 @@ def export_file(name):
     return send_from_directory(render.EXPORT_DIR, name, as_attachment=request.args.get("dl") == "1")
 
 
-def serve(open_browser: bool = True):
+def serve(open_browser: bool = True, background: bool = False):
     if settings.INSTALL != "source":
         # End users don't need Werkzeug's per-request log or its "development server" warning.
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -200,9 +200,10 @@ def serve(open_browser: bool = True):
     settings.apply()
     media.load_index()
     url = f"http://127.0.0.1:{PORT}"
+    stop = "Stop it with `brew services stop tessera`." if background else "Press Ctrl+C to stop."
     print(f"\n  Tessera {__version__} is running at {url}\n"
           f"  Exports are saved to {settings.display_path(render.EXPORT_DIR)}\n"
-          f"  Press Ctrl+C to stop.\n", flush=True)
+          f"  {stop}\n", flush=True)
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     app.run(host="127.0.0.1", port=PORT, threaded=True, debug=False)

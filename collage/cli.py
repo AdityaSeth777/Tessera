@@ -198,7 +198,7 @@ def main(argv=None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     import server  # reads PORT at import time
     try:
-        server.serve(open_browser=not (args.no_browser or args.service))
+        server.serve(open_browser=not (args.no_browser or args.service), background=args.service)
     except KeyboardInterrupt:
         pass
     return 0
