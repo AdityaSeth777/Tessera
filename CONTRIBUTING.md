@@ -64,7 +64,7 @@ Changes to `color.py`, `gainmap.py` or the color parts of `render.py` need evide
 
 - Add or update a test with known reference values. The README's [How it was verified](README.md#how-it-was-verified) table lists the ones already used.
 - If you change a file format writer, say which viewers you opened the output in (Preview, Photos, Chrome, an Android phone) and on what kind of screen (SDR or HDR).
-- Note any bit-depth effects. Some ffmpeg filters silently drop to 8-bit; see the table in section 7.10 of the README.
+- Note any bit-depth effects. Some ffmpeg filters silently drop to 8-bit; see the bit-depth table in [Video export pipeline](README.md#710-video-export-pipeline) in the README.
 
 ## Changing the server
 
@@ -72,10 +72,48 @@ Every route goes through `local_only()` in `server.py`. New routes must not weak
 
 Found a security problem? Report it privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
+## Working on the Mac app
+
+The Mac app (`macapp/`) is a small Swift window around the unchanged server and editor. Most changes to `server.py`, `collage/` or `static/` need nothing app-specific. [macapp/README.md](macapp/README.md) has the details: how the app starts the server, the per-launch secret, the `window.tesseraNative` bridge and the release jobs.
+
+What you need:
+
+- To build only the Swift shell: the Xcode Command Line Tools (`xcode-select --install`). No Xcode project.
+- To build the whole app: the same, plus a Python 3.11 or newer that runs the build tools only (FFmpeg's cmake and meson, and dmgbuild). Nothing from Homebrew goes into the app.
+
+Quick loop for shell changes. A `--dev` build reads the `TESSERA_SHELL_*` overrides listed at the top of `macapp/shell/main.swift`, so it can run the repo's code with the repo's `.venv` (run `./start.sh` once first). Release builds ignore those variables.
+
+```sh
+macapp/shell/build.sh --dev arm64 /tmp/tessera-dev/Tessera
+TESSERA_SHELL_PYTHON="$PWD/.venv/bin/python" \
+TESSERA_SHELL_APPDIR="$PWD/macapp" \
+TESSERA_SHELL_HELPERS="$(dirname "$(command -v ffmpeg)")" \
+TESSERA_SHELL_HOME=/tmp/tessera-dev/home \
+TESSERA_SHELL_INSPECTABLE=1 \
+  /tmp/tessera-dev/Tessera
+```
+
+Full build and check with the same scripts CI runs (`OUT` can be any folder outside your commits):
+
+```sh
+V=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' collage/__init__.py)
+OUT=/tmp/tessera-build
+macapp/build_app.sh arm64 "$V" "$OUT"            # builds FFmpeg each run (about 5 minutes); set FFMPEG_DIR to reuse one (see macapp/README.md)
+macapp/sign.sh "$OUT/Tessera.app"                # ad-hoc signature, inside-out
+macapp/verify.sh "$OUT/Tessera.app" arm64        # exits non-zero if any check fails
+macapp/dmg/build_dmg.sh "$OUT/Tessera.app" arm64 "$V" "$OUT/dist"
+```
+
+Use `x86_64` for the Intel build (on Apple Silicon this needs Rosetta 2). `verify.sh` checks the signature, a single architecture, a minimum macOS of 13.0 or lower, that nothing points at Homebrew, and the token protocol. It then runs a real still and video export from a read-only copy of the app, and checks that shutting down stops the server and everything it started. Its last step runs `tests/test_video.py` with the bundled ffmpeg, using the Python in `.venv-test` (else `python3`; set `PYTEST_PYTHON` to choose, or `skip`).
+
+If your change touches `macapp/` or anything that goes into the app, run `verify.sh` on a fresh build and say so in the pull request. The **Mac app** workflow builds and verifies both architectures on pull requests that change those files. The first-launch dialogs (Gatekeeper, Open Anyway, login item) can't be automated; macapp/README.md has a checklist for testing them by hand before a release.
+
+Keep these in step when you change the bridge: the table in macapp/README.md, `bridgeScript` in `macapp/shell/main.swift`, and `static/js/app.js`.
+
 ## Pull requests
 
 1. Fork the repo, branch from `main`, and keep each PR to one change.
-2. Run the tests.
+2. Run the tests. If you changed `macapp/` or code that goes into the app, also build the app and run `macapp/verify.sh` (see [Working on the Mac app](#working-on-the-mac-app)).
 3. For UI changes, add a screenshot or short screen recording.
 4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 5. Write commit messages in the imperative ("Add carousel export", not "Added").
@@ -106,4 +144,4 @@ Download counts, stars and traffic are recorded daily on the `stats` branch.
 
 ## Reporting bugs
 
-Use the bug report template. The most useful details are your macOS version, Mac model (Apple silicon or Intel), the ffmpeg version, and the kind of file involved (iPhone HEIC, HDR, video, and so on). If you can share a sample file, that helps a lot. Only share files you're happy to make public.
+Use the bug report template. The most useful details are how you run Tessera (Mac app, Homebrew `tessera`, or from source), its version (shown at the top of Settings, or `tessera --version`), your macOS version, Mac model (Apple silicon or Intel), and the kind of file involved (iPhone HEIC, HDR, video, and so on). When running from source, add the ffmpeg version too. If you can share a sample file, that helps a lot. Only share files you're happy to make public.

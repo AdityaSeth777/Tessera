@@ -6,3 +6,5 @@ workspace/
 exports/
 .DS_Store
 brag-output/
+/build/
+

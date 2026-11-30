@@ -10,6 +10,10 @@ unchanged `server.py` on a private Python and shows it in a WKWebView.
 - Shares the photo library and settings with the CLI: `~/Library/Application Support/Tessera`.
 - Every launch has its own secret, so only the app's window can use its server (see
   [Per-launch secret](#per-launch-secret)).
+- **Tessera > About Tessera** credits the author (Aditya Seth, adityaseth.in), links the GitHub
+  repo and @AdityaSeth777, and credits FFmpeg. **Help > Third-party Licenses** opens
+  `Resources/licenses`. The copyright in `Info.plist` and the licence index is
+  `2026–<build year>` Aditya Seth (just `2026` in 2026); the repo's `LICENSE` keeps 2026.
 
 ## Architecture
 
@@ -35,7 +39,9 @@ When it starts, the shell:
    `TESSERA_INSTALL=app`, `TESSERA_HOME=~/Library/Application Support/Tessera`, `PORT`,
    `TESSERA_TOKEN=<secret>`, `NO_BROWSER=1`, `PYTHONDONTWRITEBYTECODE=1` and
    `PATH=<app>/Contents/Helpers:/usr/bin:/bin:/usr/sbin:/sbin`.
-   stdin is a pipe the shell holds open. Output goes to `~/Library/Logs/Tessera/server.log`.
+   stdin is a pipe the shell holds open. Output goes to `~/Library/Logs/Tessera/server.log`
+   (moved to `server.log.1` at launch once it is over 5 MB). The shell creates the data folder
+   and the log folder as 0700 and the log file as 0600.
 3. `launch.py` adds `app/` and `site-packages/` to `sys.path`, since `-I` ignores `PYTHONPATH`.
    It then becomes a process group leader and watches stdin. When the shell goes away for any
    reason (quit, crash or force quit), stdin reaches EOF and `launch.py` stops the whole group,
@@ -49,7 +55,7 @@ When it starts, the shell:
    [Native bridge](#native-bridge-windowtesseranative)); only that origin can use it. Every HTTP
    request the shell makes itself (polling, `/api/settings`, ...) sends `X-Tessera-Token`.
 
-The CLI (port 5173) and the app (port 5180 and up) can run at the same time on the same library
+The CLI (port 5173, or the next free one) and the app (port 5180, or the next free one) can run at the same time on the same library
 and settings folder. The media index and settings use cross-process locks (`collage/media.py`,
 `collage/settings.py`).
 
@@ -59,7 +65,8 @@ The same protocol is used by every way of starting Tessera (`./start.sh`, the `t
 `brew services` and the app):
 
 - Whoever starts the server may pass `TESSERA_TOKEN`. Without it, `server.py` makes one
-  (`secrets.token_urlsafe(32)`).
+  (`secrets.token_urlsafe(32)`). `server.py` removes it from its environment at start, so
+  ffmpeg and other child processes don't inherit it.
 - While it runs, the server keeps the token in `<TESSERA_HOME>/server-<port>.token` (mode 0600)
   and removes it on exit. `tessera` reads it to open a server it didn't start.
 - A request is accepted with the header `X-Tessera-Token: <token>` or the cookie
@@ -70,12 +77,15 @@ The same protocol is used by every way of starting Tessera (`./start.sh`, the `t
   app (old bookmarks land there), and everything else gets a 403 JSON error. The Host and Origin
   checks still come first.
 - `/api/capabilities` includes `"proof"`: the sha256 hex of `"tessera-proof:" + token`.
+- `./start.sh` keeps Werkzeug's request log; a log filter replaces `?token=` values in it with
+  `<hidden>`.
 
 `verify.sh` checks all of this against the bundled server.
 
 ### Native bridge (`window.tesseraNative`)
 
-The shell injects this frozen object only into its own page (`http://127.0.0.1:<port>`). Every
+The shell injects this frozen object only into its own page (`http://127.0.0.1:<port>`), and
+the message handler answers only the main frame of that origin in the app's own web view. Every
 method returns a Promise. The editor uses it only when `/api/capabilities` says
 `"install": "app"` and the object exists; browsers never take these paths.
 
@@ -83,8 +93,8 @@ method returns a Promise. The editor uses it only when `/api/capabilities` says
 | --- | --- | --- |
 | `version` | string | The app version (`CFBundleShortVersionString`). Not a function. |
 | `pickFolder(initialPath)` | `string` or `null` | Native folder picker as a sheet, starting at `initialPath` (or its nearest existing parent). `null` when cancelled. |
-| `revealFile(absPath)` | `boolean` | Shows the file in Finder. `false` unless it exists inside the export folder or the data folder (read from `settings.json` on disk, never over HTTP). |
-| `openFile(absPath)` | `boolean` | Opens an image or video in its default app, with the same folder rule. Packages and other file types are refused (`false`). |
+| `revealFile(absPath)` | `boolean` | Shows the file or folder in Finder. `false` unless the path exists inside the export folder or the data folder (see the folder rule below). |
+| `openFile(absPath)` | `boolean` | Opens an image or video in its default app, or a plain folder in Finder, with the same folder rule. Apps and other packages, SVG files (they open in a browser, where scripts run) and every other file type are refused (`false`). |
 | `getLoginItem()` | `{enabled, status, canChange, reason}` | "Open at login" state (`SMAppService.mainApp`). `status` is `enabled`, `notRegistered`, `requiresApproval`, `notFound` or `unavailable`. |
 | `setLoginItem(enabled)` | same object | Turns it on or off and returns the new state. |
 | `getCloseBehavior()` | `"ask"`, `"quit"` or `"keep"` | What closing the window does. |
@@ -92,6 +102,13 @@ method returns a Promise. The editor uses it only when `/api/capabilities` says
 | `welcomeNeeded()` | `boolean` | `true` until `markWelcomeDone()` was called once. |
 | `markWelcomeDone()` | `null` | Records that the app welcome was shown. |
 | `copyText(text)` | `boolean` | Puts `text` (1 to 10,000 characters) on the clipboard. `navigator.clipboard` isn't dependable in WKWebView, so the editor's Copy buttons use this in the app and fall back to `navigator.clipboard` elsewhere. |
+
+The folder rule: paths must be absolute and are resolved (symlinks and `..`) before the check.
+The data folder is always allowed. The export folder is read from `<data folder>/settings.json`
+on disk at each call, never over HTTP, and defaults to `~/Pictures/Tessera` when the file doesn't
+set it. If the export folder is relative, a package, or a broad folder such as `/`, the home
+folder, `~/Library`, `/Applications` or `/Volumes` (`isBroadRoot` has the full list), only the
+data folder is allowed.
 
 The shell in turn calls `window.tesseraEditor` for its menus. Keep this table, `bridgeScript` in
 `shell/main.swift` and `static/js/app.js` in step.
@@ -103,11 +120,13 @@ stays valid. `verify.sh` checks this on a read-only copy.
 ## Building locally
 
 You need the Xcode Command Line Tools, plus a Python 3.11 or newer for the build tools only
-(cmake/meson venv for FFmpeg and the dmgbuild venv). Nothing from Homebrew goes into the app.
+(the cmake/meson venv for FFmpeg needs 3.10 or newer, the dmgbuild venv 3.11 or newer; set
+`PYTHON=/path/to/python3` if `python3` is older). Nothing from Homebrew goes into the app.
+Building only the Swift shell needs nothing but the Command Line Tools.
 
 ```sh
 V=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' collage/__init__.py)
-OUT=build/macapp          # any folder; brag-output/ and build/ are fine
+OUT=build/macapp          # any folder; build/ isn't in .gitignore, so don't commit it
 
 # 1. FFmpeg (about 5 minutes the first time; reuse the folder afterwards)
 macapp/ffmpeg/build.sh arm64 "$OUT/ffmpeg-prefix" "$OUT/ffmpeg-arm64"
@@ -135,7 +154,22 @@ bundled interpreter. CI builds each architecture on its own runner.
 To try the shell against the repo without building a bundle, build it with
 `macapp/shell/build.sh --dev arm64 <out>`. Only `--dev` builds read the dev environment variables listed
 at the top of `shell/main.swift` (`TESSERA_SHELL_PYTHON`, `TESSERA_SHELL_APPDIR`, ...); release builds
-ignore them.
+ignore them, so nothing in the launch environment can redirect a shipped app. For example, with
+the repo's `.venv` (made by `./start.sh`) and a separate data folder:
+
+```sh
+macapp/shell/build.sh --dev arm64 /tmp/tessera-dev/Tessera
+TESSERA_SHELL_PYTHON="$PWD/.venv/bin/python" \
+TESSERA_SHELL_APPDIR="$PWD/macapp" \
+TESSERA_SHELL_HELPERS="$(dirname "$(command -v ffmpeg)")" \
+TESSERA_SHELL_HOME=/tmp/tessera-dev/home \
+TESSERA_SHELL_INSPECTABLE=1 \
+  /tmp/tessera-dev/Tessera
+```
+
+`launch.py` finds `server.py` one folder up when it isn't next to it, and uses the interpreter's
+own packages (or `TESSERA_DEV_SITE_PACKAGES`). A bare binary isn't an app bundle, so "Open at
+login" reports `unavailable` there.
 
 ### What each script does
 
@@ -185,10 +219,10 @@ In the tap, CI tests the formula and builds bottles, and a cask job audits the c
 publishes the bottles and merges itself only when all of them pass.
 
 `macapp.yml` also runs on its own for pull requests (and pushes to `main` and `dev`) that touch
-anything that goes into the app or that `verify.sh` runs: `macapp/`, `server.py`, `collage/`,
-`static/`, `assets/logo.svg`, `packaging/homebrew/requirements.lock`, `requirements-dev.txt` and
-`tests/test_video.py`. So a change that breaks the app build fails its pull request, not the
-release.
+anything that goes into the app or that `verify.sh` runs: `macapp/`,
+`.github/workflows/macapp.yml`, `server.py`, `collage/`, `static/`, `assets/logo.svg`,
+`packaging/homebrew/requirements.lock`, `requirements-dev.txt` and `tests/test_video.py`. So a
+change that breaks the app build fails its pull request, not the release.
 
 ### Licences and sources
 

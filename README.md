@@ -33,6 +33,8 @@ Tessera keeps the whole process on your Mac.
 - **HEIC stays HEIC.** Photos are decoded natively in Display P3 (via libheif), composited in P3, and re-encoded once. No JPEG round trip, so the "pop" survives.
 - **HDR is kept.** iPhone HDR gain maps carry through to Ultra HDR JPEG or Apple HDR HEIC export. Highlights glow on HDR screens. Standard viewers just see the normal SDR image.
 - **Zero uploads.** Photos never leave your machine. The server binds to `127.0.0.1` only. The only internet request Tessera can make is an optional update check, which you turn on or off during setup. It asks GitHub for the latest version number and nothing else.
+- **Only you can use it.** Each time Tessera starts, it makes a new secret and opens the editor with it. Web pages, other programs and other accounts on your Mac can't use your Tessera without that secret.
+- **A Mac app or a terminal command.** Download Tessera.app, or install the `tessera` command with Homebrew. Both use the same editor and the same photo library.
 - **Mix anything.** HEIC, JPEG, PNG, TIFF, WebP, AVIF, plus MOV/MP4 — including iPhone HDR/HLG video.
 - **Videos play inside their tile.** A collage with clips exports as a video.
 - **Layouts for 1–10 tiles:** Auto layout (minimizes cropping), 106 templates, draggable dividers, freeform mode.
@@ -42,6 +44,54 @@ Tessera keeps the whole process on your Mac.
 
 ## Install
 
+There are three ways to run Tessera. Pick one.
+
+| If you want… | Use |
+| --- | --- |
+| A normal Mac app with its own window | [The Mac app](#option-1-the-mac-app) |
+| A `tessera` command that opens the editor in your browser | [Homebrew](#option-2-homebrew) |
+| To read or change the code | [From source](#option-3-from-source) |
+
+The Mac app and the Homebrew command share one photo library and one set of settings (`~/Library/Application Support/Tessera`). You can install both, and they can run at the same time.
+
+### Option 1: the Mac app
+
+Needs macOS 13 Ventura or later.
+
+**1. Download the right file.** Open the newest [release](https://github.com/AdityaSeth777/Tessera/releases) and look under **Assets**. You need one of the two `.dmg` files (disk images); ignore the other files there, which are source code and checksums. To see which `.dmg` you need, open the Apple menu > **About This Mac**:
+
+| About This Mac shows | Download |
+| --- | --- |
+| **Chip**: Apple M… | `Tessera-<version>-AppleSilicon.dmg` |
+| **Processor**: Intel… | `Tessera-<version>-Intel.dmg` |
+
+**2. Install.** Open the disk image and drag **Tessera** onto **Applications**.
+
+**3. Open it the first time.** Tessera isn't notarized by Apple (that needs a paid Apple Developer account), so macOS blocks the first launch. It's a normal prompt, and you get past it once per version:
+
+1. Open Tessera from Applications. macOS says it can't check it for malicious software. Click **Done** (not **Move to Trash**).
+2. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to Tessera. Confirm with your password.
+
+Tessera then opens. The first time, a **Set up Tessera** window asks where to save exports, whether to check for new versions, whether to open Tessera at login, and what closing the window does (ask each time, quit, or keep running in the Dock). If you already set up the `tessera` command, a shorter welcome asks only the last two. You can change all of these later in **Settings**.
+
+**Or install it with Homebrew:**
+
+```sh
+brew install --cask adityaseth777/tap/tessera-app
+```
+
+The cask keeps macOS's download check, so the first launch needs the same **Open Anyway** steps. Homebrew prints them after installing.
+
+| | |
+| --- | --- |
+| Update | Download the new version from the [Releases page](https://github.com/AdityaSeth777/Tessera/releases) and replace the app, or `brew upgrade --cask tessera-app` |
+| Uninstall | Drag Tessera from Applications to the Trash, or `brew uninstall --cask tessera-app` |
+| Also remove its caches, logs and app preferences | `brew uninstall --zap --cask tessera-app` |
+
+Uninstalling never removes your library (`~/Library/Application Support/Tessera`) or your exports. To remove your library too, quit Tessera (and uninstall the `tessera` command if you use it, since it shares the folder), then delete that folder in Finder (Go > Go to Folder).
+
+### Option 2: Homebrew
+
 With [Homebrew](https://brew.sh):
 
 ```sh
@@ -49,9 +99,11 @@ brew install adityaseth777/tap/tessera
 tessera
 ```
 
+Homebrew installs ready-made packages, so nothing is compiled on your Mac.
+
 The first `tessera` asks three things: where to save exports, whether to check for new versions, and whether to run only when you type `tessera` or always in the background. Then it opens the editor in your browser. Change these choices any time in **Settings** or with `tessera setup`.
 
-Always open the editor with `tessera`. Tessera makes a new private link each time it starts (see [Security model](#security-model)), so a bookmark or an old tab shows a page telling you to run `tessera`. If Tessera is already running, in the background or in another window, `tessera` opens it again.
+Always open the editor with `tessera`. Tessera makes a new secret each time it starts (see [Security model](#security-model)), so a bookmark or an old tab shows a page telling you to run `tessera`. If Tessera is already running, in the background or in another window, `tessera` opens it again.
 
 | | |
 | --- | --- |
@@ -59,7 +111,7 @@ Always open the editor with `tessera`. Tessera makes a new private link each tim
 | Stop the background service | `brew services stop tessera` |
 | Uninstall | `brew uninstall tessera` (your library in `~/Library/Application Support/Tessera` and your exports stay) |
 
-### Run from source
+### Option 3: from source
 
 ```sh
 git clone https://github.com/AdityaSeth777/Tessera.git
@@ -67,7 +119,12 @@ cd Tessera
 ./start.sh
 ```
 
-Opens the editor at `http://127.0.0.1:5173` with this launch's private link. If you close the tab, stop Tessera with Ctrl+C and run `./start.sh` again. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg` (`brew install ffmpeg`). Xcode is not required. Exports go to `exports/` and imported media lives in `workspace/`, unless you change the export folder in Settings. Update with `git pull`.
+Opens the editor at `http://127.0.0.1:5173` with this launch's secret. If you close the tab, stop Tessera with Ctrl+C and run `./start.sh` again. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg` (`brew install ffmpeg`). Xcode is not required. Exports go to `exports/` and imported media lives in `workspace/`, unless you change the export folder in Settings.
+
+| | |
+| --- | --- |
+| Update | `git pull`, then `./start.sh` |
+| Uninstall | Delete the folder. This also deletes `workspace/` (the library) and `exports/`, so move any exports you want to keep first |
 
 ---
 
@@ -85,6 +142,14 @@ Opens the editor at `http://127.0.0.1:5173` with this launch's private link. If 
 | Change format / shape / padding | Right panel, at any time. A new collage asks for these first |
 | Undo / redo | ⌘Z / ⇧⌘Z |
 | Play videos | Space, or the transport bar under the canvas |
+| Change the export folder or update checks | **Settings** |
+
+**In the Mac app**, a few things work like a Mac app instead of a web page:
+
+- After an export, **Show in Finder** and **Open** replace Download. The file is already saved in your export folder.
+- Choosing the export folder uses the normal Mac folder picker.
+- **Open Tessera at login** and what closing the window does (quit, or keep running in the Dock) can be changed in **Settings**.
+- Help > **Third-party Licenses** lists the open source parts inside the app.
 
 ## Export formats
 
@@ -105,6 +170,9 @@ Opens the editor at `http://127.0.0.1:5173` with this launch's private link. If 
 ## Contents (technical reference)
 
 1. [Architecture](#architecture)
+   - [System overview](#system-overview)
+   - [The Mac app](#the-mac-app)
+   - [Where data lives](#where-data-lives)
 2. [Data model](#data-model)
 3. [Workflows (sequence diagrams)](#workflows)
 4. [Algorithms](#algorithms)
@@ -144,7 +212,7 @@ flowchart LR
         APP --> LAY
     end
 
-    subgraph Server["server.py (Flask, 127.0.0.1:5173)"]
+    subgraph Server["server.py (Flask, 127.0.0.1:5173, Mac app 5180)"]
         API["REST endpoints"]
         JOBS["Export job threads<br/>(progress polling)"]
     end
@@ -219,6 +287,52 @@ flowchart LR
     R -->|"POST /api/export"| X["render.py<br/>multiplies by W×H<br/>and composites"]
     X --> O["Exported file"]
 ```
+
+### The Mac app
+
+Tessera.app is the same editor and the same `server.py`, in a native window. Nothing in the server or the editor is forked for the app. A Swift AppKit shell starts the unchanged server as a child process on a private Python and shows the editor in a WKWebView.
+
+```mermaid
+flowchart LR
+    subgraph App["Tessera.app"]
+        SHELL["MacOS/Tessera<br/>Swift AppKit shell<br/>menus, About, folder picker,<br/>Open at login, close behavior"]
+        WEB["WKWebView<br/>same editor (static/)"]
+        subgraph Res["Resources + Helpers"]
+            PY["Python 3.14<br/>(python-build-standalone)<br/>+ prebuilt wheels"]
+            LAUNCH["launch.py → server.py<br/>port 5180 or next free"]
+            FFM["ffmpeg / ffprobe<br/>static FFmpeg 9.1<br/>x264, x265, dav1d"]
+        end
+    end
+    DATA[("~/Library/Application Support/Tessera<br/>shared with the tessera command")]
+    LOG[("~/Library/Logs/Tessera/server.log")]
+
+    SHELL -->|"spawns with TESSERA_TOKEN,<br/>holds stdin open"| LAUNCH
+    PY --> LAUNCH
+    SHELL -->|"polls /api/capabilities,<br/>checks proof"| LAUNCH
+    SHELL -->|"loads /?token=…<br/>injects window.tesseraNative"| WEB
+    WEB <-->|"fetch JSON / multipart"| LAUNCH
+    LAUNCH --> FFM
+    LAUNCH --> DATA
+    LAUNCH --> LOG
+```
+
+- **Start.** The shell picks port 5180 (or the next free one), makes this launch's secret, and runs `launch.py` on the bundled Python. It trusts the server only after `/api/capabilities` returns the matching `proof`, then loads the editor with the secret.
+- **Stop.** The shell holds the child's stdin open. When the shell goes away for any reason (quit, crash, force quit), `launch.py` sees end-of-file and stops the server and any running ffmpeg exports.
+- **Native bridge.** The shell injects `window.tesseraNative` into its own page only. The editor uses it for Show in Finder, Open, the folder picker, Open at login, close behavior and Copy. Browsers never take these paths.
+- **Read-only bundle.** Nothing is written inside the app at runtime, so its signature stays valid. Data goes to `~/Library/Application Support/Tessera` and the log to `~/Library/Logs/Tessera/server.log`.
+- **Size.** The app is about 172 MB installed; the Apple Silicon disk image is about 47 MB.
+
+Build steps, the bridge API, release jobs and the manual test checklist are in [macapp/README.md](macapp/README.md).
+
+### Where data lives
+
+| Run as | Library and cache | Exports (default) | Port |
+| --- | --- | --- | --- |
+| Mac app | `~/Library/Application Support/Tessera` | chosen at first run | 5180, or the next free port |
+| Homebrew `tessera` | `~/Library/Application Support/Tessera` (same folder) | chosen at first run | 5173, or the next free port |
+| `./start.sh` | `workspace/` in the checkout | `exports/` in the checkout | 5173 |
+
+The diagrams above use the source layout (`workspace/`, `exports/`). The diagrams above use the source layout (`workspace/`, `exports/`). The media index and settings are written atomically and locked across processes, and the LUT cache is written atomically, so the app and the `tessera` command can use the same library at the same time.
 
 ---
 
@@ -984,6 +1098,7 @@ Other protections:
 - Media files are served only by id from a fixed list of names (`preview.jpg`, `thumb.jpg`, `proxy.mp4`), with the same sandbox header.
 - Every response has `X-Content-Type-Options: nosniff`.
 - The export folder can't be an app bundle or another package, and "Show in Finder" refuses one, because `open` would launch it.
+- In the Mac app, `window.tesseraNative` is injected only into the app's own page (`http://127.0.0.1:<PORT>`). Its Show in Finder and Open refuse anything outside the export folder or the data folder, which the shell reads from `settings.json` on disk, never over HTTP. Open opens only images, videos and plain folders. It refuses apps and other packages, SVG files and every other file type.
 - Uploaded files are stored under generated ids, never under their original names.
 - The UI inserts file names as text, never as HTML.
 
@@ -1005,7 +1120,7 @@ Every request needs this launch's secret, in an `X-Tessera-Token` header or the 
 | GET | `/exports/<name>[?dl=1]` | Exported file (download when `dl=1`). Only Tessera's own export names (`collage-YYYYMMDD-HHMMSS[-N].<ext>`), sandboxed |
 | GET | `/api/settings` | Export folder, update-check choice, run mode, install type |
 | POST | `/api/settings` | Save `{ exportDir?, autoUpdateCheck?, runMode?, setupDone? }` (JSON only) |
-| POST | `/api/settings/pick-folder` | Show the native Finder folder picker (macOS) → `{ path }` |
+| POST | `/api/settings/pick-folder` | Show the native Finder folder picker (macOS) → `{ path, display }`, `path` is `null` when cancelled. The Mac app uses its own picker instead (`window.tesseraNative.pickFolder`) |
 | POST | `/api/reveal` | `{ file? }` → show an export in Finder, or open the export folder |
 | GET | `/api/update-check[?force=1]` | Latest GitHub release vs. this version (cached 6 h). Only called when the user opted in or clicked "Check now" |
 
@@ -1030,19 +1145,21 @@ Error codes:
 | Code | When |
 | --- | --- |
 | 403 | Wrong `Host`, or a write from another origin. Or no valid secret: an HTML page for browser pages, `{ "error": … }` JSON for everything else (see [Security model](#security-model)) |
-| 415 | `POST /api/export` body isn't JSON |
-| 400 | Unknown export format, or an export folder that's an app or package |
+| 415 | `POST /api/export`, `/api/settings` or `/api/reveal` body isn't JSON |
+| 400 | Unknown export format, or an export folder Tessera can't use (not a full path, an app or package, or not writable) |
 | 404 | Unknown media id, file name or job id, or an `/exports/` name that isn't a Tessera export |
+| 501 | Folder picker or Show in Finder asked for where they aren't available (not macOS) |
 
 ## Project layout
 
 ```
 Tessera/
 ├── start.sh              one-command launcher (venv + deps + server)
-├── server.py             Flask app, endpoints, export job threads
+├── server.py             Flask app, endpoints, per-launch secret, export job threads
 ├── requirements.txt
 ├── requirements-dev.txt  test dependencies
 ├── collage/
+│   ├── __init__.py       __version__ (the release tag must match it)
 │   ├── media.py          ingest, ffprobe, previews, proxies, frame extraction
 │   ├── color.py          ICC transforms, LUT builders, BT.2446A, HLG math
 │   ├── gainmap.py        Apple gain map reader, Ultra HDR + Apple HDR writers
@@ -1056,14 +1173,45 @@ Tessera/
 │   ├── index.html
 │   ├── app.css
 │   └── js/
-│       ├── app.js        editor UI, state, history, dialogs, transport
+│       ├── app.js        editor UI, state, history, dialogs, transport, Mac app bridge use
 │       └── layout.js     templates, auto layout, geometry (shared math)
+├── macapp/               Tessera.app (see macapp/README.md)
+│   ├── shell/            Swift AppKit shell (main.swift), Info.plist template, build script
+│   ├── launch.py         starts server.py inside the app, stops it when the shell goes away
+│   ├── build_app.sh      assembles the app: Python, wheels, app code, shell, icon, licenses
+│   ├── sign.sh           ad-hoc signing, inside-out
+│   ├── verify.sh         checks a built app (signing, architecture, paths, smoke test)
+│   ├── macho.sh          shared helper: list every Mach-O file
+│   ├── python.env        pinned python-build-standalone build
+│   ├── ffmpeg/           builds and checks the static FFmpeg (versions.env pins sources)
+│   ├── dmg/              disk image and its first-launch background
+│   ├── cask/             writes Casks/tessera-app.rb for the tap
+│   └── licenses/         collects third-party licenses; texts/ holds verbatim license texts
+├── packaging/homebrew/
+│   ├── generate_formula.py   writes Formula/tessera.rb from requirements.lock
+│   ├── tessera.rb.template
+│   └── requirements.lock     pinned package versions for the formula and the app
 ├── tests/                pytest suite (run in CI on macOS and Ubuntu)
 ├── assets/               logo, demo video, animated preview, poster, photo credits
-├── .github/              CI workflow, issue and PR templates
-├── workspace/            imported media + cache (git-ignored)
-└── exports/              rendered output (git-ignored)
+├── .github/
+│   ├── workflows/        ci.yml (tests), macapp.yml (Mac app builds), release.yml, stats.yml
+│   ├── scripts/stats.py  daily repo and tap numbers for stats.yml
+│   └── ISSUE_TEMPLATE/, pull_request_template.md
+├── CHANGELOG.md · CONTRIBUTING.md · CODE_OF_CONDUCT.md · SECURITY.md · LICENSE
+├── workspace/            imported media + cache when run from source (git-ignored)
+└── exports/              rendered output when run from source (git-ignored)
 ```
+
+### How a release is made
+
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`:
+
+1. Runs the tests and checks that the tag matches `collage/__init__.py`.
+2. Creates the GitHub release with the source tarball and the notes from CHANGELOG.md.
+3. Builds both Mac apps (`macapp.yml`, on `macos-15` for Apple Silicon and `macos-15-intel` for Intel) and attaches the two DMGs, plus the GPL/LGPL source code the app needs to ship: FFmpeg, x264, x265, dav1d, and the libheif, libde265 and x265 inside pillow-heif.
+4. Opens **one** pull request in the Homebrew tap with `Formula/tessera.rb` and `Casks/tessera-app.rb`. It waits for both Mac builds, which can take up to about an hour when FFmpeg isn't cached.
+
+In the tap, CI builds formula bottles on `macos-15` and `macos-15-intel` and checks the cask. The pull request merges itself when CI passes. The formula installs prebuilt PyPI wheels into its own virtualenv (no compiler needed) and depends on `python@3.14` and `ffmpeg`. Details are in [macapp/README.md](macapp/README.md#how-releases-are-produced).
 
 ## How it was verified
 
@@ -1077,13 +1225,22 @@ Tessera/
 | HDR stills | Pixel ratios in the exported collage | 4.00× on the highlight, 1.64–1.66× at its edge, 1.00× ±1% elsewhere |
 | HLG video | Decoded HLG levels | Letterbox white 0.749 (203 nits); sky within 0.002 of expected |
 | HLG math | 203 nits round trip | → 0.7499 → 203.0 nits |
-| Bit depth | 16-bit gradient through each filter | see the table in 7.10 |
+| Bit depth | 16-bit gradient through each filter | see the table in [Video export pipeline](#710-video-export-pipeline) |
 | Editor | Playwright + Chrome: start dialog, auto layout, dividers, circle, freeform, undo, all export types | No console errors |
 | Security | curl with a foreign `Host`, a foreign / `null` `Origin`, and a `text/plain` export | 403, 403, 415; local use unaffected |
 | Per-launch secret | curl with no secret, a wrong one, the header, and `/?token=`; a second `tessera` while one runs | 403 (page for `/`, JSON for the API), 403, 200, 302 + `HttpOnly; SameSite=Strict` cookie; it opens the running editor through the 0600 token file |
 | Failure cleanup | Export forced to fail mid-pipeline | No temp folders left in `workspace/cache` |
 | Layer reuse | 4K 16-bit layer for 5 s at 30 fps: input looping vs `loop` filter | System time 3.0 s → 0.1 s; HLG test export 4.2 s → 3.3 s |
 | Missing duration | MP4, WebM, raw `.h264` | 3.00 s, 3.00 s, 3.60 s (raw H.264 has no frame rate, so ffmpeg assumes 25 fps) |
+| Test suite | `pytest` | 184 tests pass locally; CI runs them on macOS and Ubuntu |
+
+**Mac app**
+
+| Area | Check | Result |
+| --- | --- | --- |
+| Built app | `macapp/verify.sh`, 52 checks: signatures, a single architecture, minos ≤ 13.0, no Homebrew paths, nothing loaded from outside the bundle and the system, a smoke test on a read-only copy with real still and video exports, the token protocol, clean shutdown | All pass |
+| Both architectures | CI builds, verifies and mounts the Apple Silicon and Intel apps (`macapp.yml`) on every change that goes into the app | Both build and pass `verify.sh` |
+| Gatekeeper | By hand on macOS 27.2.1 (Apple Silicon) with a quarantined DMG | The normal "can't check it" prompt (not "damaged"), **Open Anyway** worked, the app ran from /Applications |
 
 ## Known limits
 
@@ -1092,6 +1249,10 @@ Tessera/
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).
 - Writing HDR HEIC needs macOS (ImageIO). Ultra HDR JPEG and every other format work without it.
 - macOS is the only platform tested by hand. The test suite also passes on Ubuntu in CI.
+- The Mac app isn't notarized, so the first launch of each version needs **Open Anyway** (see [Install](#option-1-the-mac-app)).
+- The Mac app was tested by hand on macOS 27.2.1 on Apple Silicon. macOS 13 and the Intel build are covered by CI builds and checks, not by hand.
+- HDR photo previews in the Mac app window depend on what WebKit shows. Exports keep HDR either way.
+- Intel support lasts as long as macOS and Homebrew support Intel Macs.
 
 ## Contributing
 
@@ -1099,4 +1260,6 @@ Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING
 
 ## License
 
-[MIT](LICENSE) © 2026 Aditya Seth
+[MIT](LICENSE) © 2026 [Aditya Seth](https://adityaseth.in) · [@AdityaSeth777](https://github.com/AdityaSeth777) · [Tessera on GitHub](https://github.com/AdityaSeth777/Tessera)
+
+The Mac app also contains open source software under its own licenses, including FFmpeg (GPL version 2 or later, built with x264, x265 and dav1d), and libheif and libde265 (LGPL-3.0) and x265 (GPL-2.0) inside pillow-heif. Their license texts are in the app under Help > **Third-party Licenses**, copied word for word from the originals. The GPL-3.0 text is there because LGPL-3.0 builds on it. Placeholders such as `<name of author>` at the end of the GPL texts are part of the original license (a template for projects that use the GPL), not missing Tessera details. Tessera's own notice (MIT, © Aditya Seth) is at the top of the licenses index. The source code for these parts is attached to every release.
