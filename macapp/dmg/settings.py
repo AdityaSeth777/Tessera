@@ -13,7 +13,8 @@ size = None  # computed from the contents
 
 files = [app]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = [appname]
+# No hide_extensions: it stores a flag in com.apple.FinderInfo on Tessera.app, which makes
+# `codesign --verify --strict` (and Gatekeeper) reject the bundle as "detritus". Finder hides ".app" anyway.
 
 icon = os.path.join(app, "Contents", "Resources", "Tessera.icns")  # volume icon
 background = defines["background"]  # noqa: F821
