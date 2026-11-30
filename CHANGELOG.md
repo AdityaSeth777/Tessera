@@ -4,6 +4,8 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 - **Tessera for Mac**, a regular Mac app. Download `Tessera-<version>-AppleSilicon.dmg` or `Tessera-<version>-Intel.dmg` from the release page, or run `brew install --cask adityaseth777/tap/tessera-app`. It needs macOS 13 Ventura or later. Nothing else to install: Python and FFmpeg are inside the app.
   - The app isn't notarized by Apple. The first time you open each version, macOS blocks it: click **Done**, then open **System Settings > Privacy & Security** and click **Open Anyway** next to Tessera.
