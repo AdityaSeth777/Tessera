@@ -147,7 +147,8 @@ def main(argv=None) -> int:
         os.environ.setdefault("TESSERA_HOME", str(HOMEBREW_HOME))
     from . import settings  # reads TESSERA_HOME, so import only after it's set
 
-    interactive = sys.stdin.isatty() and not args.service
+    # stdin is None when it's closed (launchd, Homebrew's test harness), so check it exists first.
+    interactive = bool(sys.stdin and sys.stdin.isatty()) and not args.service
     try:
         if args.command == "setup":
             if not interactive:

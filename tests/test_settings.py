@@ -150,6 +150,13 @@ def test_cli_version(capsys):
     assert e.value.code == 0 and "Tessera" in capsys.readouterr().out
 
 
+def test_cli_survives_closed_stdin(monkeypatch):
+    """launchd and Homebrew's test harness can start `tessera` with no stdin at all."""
+    monkeypatch.setattr(sys, "stdin", None)
+    monkeypatch.setattr(cli, "_probe", lambda port: "tessera")  # pretend it's already running, so main() returns
+    assert cli.main(["--no-browser"]) == 0
+
+
 def test_probe_free_port():
     import socket
     with socket.socket() as s:
