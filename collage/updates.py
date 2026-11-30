@@ -22,7 +22,7 @@ def parse(version: str) -> tuple:
 def upgrade_hint(install: str) -> str:
     return {
         "homebrew": "brew upgrade tessera",
-        "app": "brew upgrade --cask tessera",
+        "app": "Download the new version from the Releases page, or run: brew upgrade --cask tessera-app",
         "source": "git pull",
     }.get(install, "git pull")
 

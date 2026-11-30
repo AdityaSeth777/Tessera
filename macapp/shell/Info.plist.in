@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Placeholders filled in by the app bundler:
+       @VERSION@  marketing version, e.g. 0.3.0  (CFBundleShortVersionString; shown in About and to the editor)
+       @BUILD@    build number, e.g. 0.3.0 or a CI run number (CFBundleVersion)
+       @YEAR@     copyright year -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Tessera</string>
+	<key>CFBundleExecutable</key>
+	<string>Tessera</string>
+	<key>CFBundleIconFile</key>
+	<string>Tessera</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.adityaseth777.tessera</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Tessera</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.photography</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © @YEAR@ Aditya Seth. Includes FFmpeg (GPLv2+).</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Shown by macOS if the export folder or an imported file lives in a protected location. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Tessera reads photos and videos you add from your Desktop and can save exports there.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Tessera reads photos and videos you add from Documents and can save exports there.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Tessera reads photos and videos you add from Downloads and can save exports there.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Tessera reads photos and videos you add from external drives and can save exports there.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Tessera reads photos and videos you add from network drives and can save exports there.</string>
+</dict>
+</plist>

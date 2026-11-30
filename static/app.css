@@ -183,6 +183,11 @@ input[type=range] { accent-color: var(--accent); }
 .banner { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #ff5a3614; border-bottom: 1px solid #ff5a3655; }
 .banner code, .update-box code, .set-sec code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; font-size: 12px; }
 .banner .close { margin-left: auto; }
+/* Long update hints ("Download the new version …, or run: …") wrap instead of squeezing the buttons. */
+.banner.wrap, .update-box .row.wrap { flex-wrap: wrap; row-gap: 6px; }
+.banner.wrap code, .update-box .row.wrap code { white-space: nowrap; }
+.app-sec .app-q { margin: 14px 0 0; }
+.app-sec .radio-list .check { margin-top: 6px; }
 .modal.settings { width: min(560px, 100%); }
 .set-sec { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .set-sec:last-of-type { border-bottom: 0; }

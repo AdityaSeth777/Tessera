@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
 
@@ -33,6 +34,11 @@ PROXY_EDGE = 1280
 
 _lock = threading.Lock()
 
+try:
+    import fcntl
+except ImportError:  # not macOS/Linux
+    fcntl = None
+
 
 def _ensure_dirs():
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
@@ -50,6 +56,26 @@ def _save_index(idx: dict):
     tmp = INDEX.with_suffix(".tmp")
     tmp.write_text(json.dumps(idx, indent=1))
     tmp.replace(INDEX)
+
+
+@contextmanager
+def _index_lock():
+    """Serialise index read-modify-write across threads and processes.
+
+    The Homebrew CLI and the Mac app can share one library and run at the same time, so the
+    threading lock alone isn't enough. flock is released automatically if a process dies.
+    """
+    with _lock:
+        _ensure_dirs()
+        if fcntl is None:
+            yield
+            return
+        with open(INDEX.with_name("index.lock"), "a") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def get(media_id: str) -> dict | None:
@@ -287,7 +313,7 @@ def ingest(upload_path: Path, original_name: str) -> dict:
         shutil.rmtree(d, ignore_errors=True)
         raise
     meta["aspect"] = meta["width"] / meta["height"]
-    with _lock:
+    with _index_lock():
         idx = load_index()
         idx[mid] = meta
         _save_index(idx)
@@ -295,7 +321,7 @@ def ingest(upload_path: Path, original_name: str) -> dict:
 
 
 def delete(media_id: str):
-    with _lock:
+    with _index_lock():
         idx = load_index()
         if idx.pop(media_id, None) is not None:
             _save_index(idx)
