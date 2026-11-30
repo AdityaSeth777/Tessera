@@ -11,7 +11,6 @@ class Tessera < Formula
   depends_on "python@@PYTHON@"
 
   # Prebuilt wheels from PyPI: nothing is compiled, and Tessera's packages stay in their own virtualenv.
-@COMMON_RESOURCES@
   on_arm do
 @ARM_RESOURCES@
   end
@@ -20,19 +19,15 @@ class Tessera < Formula
 @INTEL_RESOURCES@
   end
 
+@COMMON_RESOURCES@
   def install
     python = formula_opt_bin("python@@PYTHON@")/"python@PYTHON@"
     system python, "-m", "venv", "--without-pip", libexec
 
-    wheels = resources.map do |r|
-      r.fetch
-      wheel = buildpath/"wheels"/File.basename(r.url)
-      wheel.dirname.mkpath
-      cp r.cached_download, wheel
-      wheel
-    end
+    # A .whl matches no unpack strategy, so staging just copies the wheel file in under its own name.
+    resources.each { |r| r.stage(buildpath/"wheels") }
     system python, "-m", "pip", "--python=#{libexec}/bin/python", "install",
-           "--no-deps", "--no-index", "--ignore-installed", "--no-cache-dir", *wheels
+           "--no-deps", "--no-index", "--ignore-installed", "--no-cache-dir", *(buildpath/"wheels").glob("*.whl")
 
     libexec.install "server.py", "collage", "static"
     (bin/"tessera").write <<~SH
