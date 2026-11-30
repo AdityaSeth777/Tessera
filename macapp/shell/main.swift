@@ -278,7 +278,9 @@ final class ServerController {
         self.port = port
         self.token = token
 
-        try? fm.createDirectory(at: layout.dataDir, withIntermediateDirectories: true)
+        // Private like the server makes it (0700): it holds the library, settings and the per-launch secret.
+        try? fm.createDirectory(at: layout.dataDir, withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700])
         let log = try openLog()
         log.write("\n==== Tessera \(layout.version) starting on port \(port) at \(Date()) ====\n".data(using: .utf8)!)
 
@@ -326,7 +328,8 @@ final class ServerController {
     private func openLog() throws -> FileHandle {
         let fm = FileManager.default
         let url = layout.logFile
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
         if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 5_000_000 {
             let old = url.appendingPathExtension("1")
             try? fm.removeItem(at: old)
