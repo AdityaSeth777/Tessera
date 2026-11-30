@@ -25,6 +25,23 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Tessera?
+      options:
+        - Mac app (Tessera.app)
+        - Homebrew (the tessera command)
+        - From source (./start.sh)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tessera version
+      description: Shown at the top of Settings, or run `tessera --version`.
+    validations:
+      required: true
+  - type: dropdown
     id: area
     attributes:
       label: Area
@@ -35,7 +52,7 @@ body:
         - Exporting a still
         - Exporting a video
         - Colors or HDR look wrong
-        - Setup / start.sh
+        - Installing or starting Tessera
         - Other
     validations:
       required: true
@@ -54,13 +71,13 @@ body:
   - type: input
     id: versions
     attributes:
-      label: Python and ffmpeg versions
-      description: Output of `python3 --version` and the first line of `ffmpeg -version`.
+      label: Python and ffmpeg versions (from source only)
+      description: Output of `python3 --version` and the first line of `ffmpeg -version`. The Mac app and Homebrew bring their own.
   - type: textarea
     id: logs
     attributes:
       label: Error messages or logs
-      description: From the terminal running start.sh, the browser console, or the export dialog.
+      description: From the export dialog, the Terminal running `tessera` or `./start.sh`, the browser console, or the Mac app's log (`~/Library/Logs/Tessera/server.log`).
       render: shell
   - type: markdown
     attributes:

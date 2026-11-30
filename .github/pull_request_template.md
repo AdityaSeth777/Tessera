@@ -11,4 +11,5 @@
 - [ ] `python -m pytest` passes
 - [ ] Nothing sends media or data off the machine
 - [ ] Placement math changed in both `layout.js` and `render.py`, or not touched
+- [ ] Mac app checked (`macapp/verify.sh` on a fresh build) if `macapp/` or code bundled in the app changed
 - [ ] Line added under **Unreleased** in `CHANGELOG.md`

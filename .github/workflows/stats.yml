@@ -1,0 +1,52 @@
+name: Stats
+
+# Records stars, downloads and (with STATS_TOKEN) traffic once a day on the `stats` branch,
+# because GitHub only keeps traffic numbers for 14 days.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stats
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: main
+          sparse-checkout: .github/scripts
+
+      - name: Check out the stats branch (created on first run)
+        run: |
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" stats > /dev/null; then
+            git clone --depth 1 --branch stats "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" stats
+          else
+            mkdir stats && cd stats && git init -q -b stats
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            printf '# Tessera stats\n\nDaily numbers recorded by `.github/workflows/stats.yml` on `main`. GitHub keeps traffic for only 14 days, so this branch is the long-term history.\n\n- `daily.csv`: stars, forks, watchers and total downloads per day\n- `downloads.csv`: download count per release file (release tarballs count Homebrew installs; bottles count prebuilt installs)\n- `traffic_views.csv`, `traffic_clones.csv`: views and clones per day\n- `referrers.csv`, `popular_paths.csv`: where visitors come from and what they read\n' > README.md
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Record today's numbers
+        working-directory: stats
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STATS_TOKEN: ${{ secrets.TESSERA_BOT_TOKEN }}
+        run: python3 ../main/.github/scripts/stats.py .
+
+      - name: Commit
+        working-directory: stats
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git -c user.name="tessera-bot" -c user.email="tessera-bot@users.noreply.github.com" \
+            commit -qm "Stats for $(date -u +%F)"
+          git push -q origin stats

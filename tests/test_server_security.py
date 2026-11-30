@@ -6,12 +6,6 @@ LOCAL = f"http://127.0.0.1:{server.PORT}"
 EXPORT_JSON = {"format": "nope", "collage": {"canvas": {"aspect": [1, 1]}, "tiles": []}}
 
 
-@pytest.fixture
-def client():
-    server.app.config["TESTING"] = True
-    return server.app.test_client()
-
-
 @pytest.mark.parametrize("base", [LOCAL, f"http://localhost:{server.PORT}"])
 def test_local_get_allowed(client, base):
     assert client.get("/api/capabilities", base_url=base).status_code == 200

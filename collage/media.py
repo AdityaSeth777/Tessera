@@ -1,9 +1,12 @@
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
 
@@ -16,7 +19,8 @@ pillow_heif.register_heif_opener()
 Image.MAX_IMAGE_PIXELS = 400_000_000
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKSPACE = ROOT / "workspace"
+# Installed copies (Homebrew, Mac app) keep data outside the read-only install folder.
+WORKSPACE = Path(os.environ["TESSERA_HOME"]) if os.environ.get("TESSERA_HOME") else ROOT / "workspace"
 MEDIA_DIR = WORKSPACE / "media"
 CACHE_DIR = WORKSPACE / "cache"
 INDEX = MEDIA_DIR / "index.json"
@@ -30,6 +34,11 @@ THUMB_EDGE = 400
 PROXY_EDGE = 1280
 
 _lock = threading.Lock()
+
+try:
+    import fcntl
+except ImportError:  # not macOS/Linux
+    fcntl = None
 
 
 def _ensure_dirs():
@@ -45,9 +54,36 @@ def load_index() -> dict:
 
 
 def _save_index(idx: dict):
-    tmp = INDEX.with_suffix(".tmp")
-    tmp.write_text(json.dumps(idx, indent=1))
-    tmp.replace(INDEX)
+    # A temp file of its own, so a rename can't fail or clobber another writer even next to an older Tessera
+    # that writes index.tmp without taking the lock.
+    fd, tmp = tempfile.mkstemp(dir=MEDIA_DIR, prefix="index.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(idx, indent=1))
+        os.replace(tmp, INDEX)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def _index_lock():
+    """Serialise index read-modify-write across threads and processes.
+
+    The Homebrew CLI and the Mac app can share one library and run at the same time, so the
+    threading lock alone isn't enough. flock is released automatically if a process dies.
+    """
+    with _lock:
+        _ensure_dirs()
+        if fcntl is None:
+            yield
+            return
+        with open(INDEX.with_name("index.lock"), "a") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def get(media_id: str) -> dict | None:
@@ -285,7 +321,7 @@ def ingest(upload_path: Path, original_name: str) -> dict:
         shutil.rmtree(d, ignore_errors=True)
         raise
     meta["aspect"] = meta["width"] / meta["height"]
-    with _lock:
+    with _index_lock():
         idx = load_index()
         idx[mid] = meta
         _save_index(idx)
@@ -293,7 +329,7 @@ def ingest(upload_path: Path, original_name: str) -> dict:
 
 
 def delete(media_id: str):
-    with _lock:
+    with _index_lock():
         idx = load_index()
         if idx.pop(media_id, None) is not None:
             _save_index(idx)

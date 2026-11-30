@@ -5,14 +5,33 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Added
+- **Tessera for Mac**, a regular Mac app. Download `Tessera-<version>-AppleSilicon.dmg` or `Tessera-<version>-Intel.dmg` from the release page, or run `brew install --cask adityaseth777/tap/tessera-app`. It needs macOS 13 Ventura or later. Nothing else to install: Python and FFmpeg are inside the app.
+  - The app isn't notarized by Apple. The first time you open each version, macOS blocks it: click **Done**, then open **System Settings > Privacy & Security** and click **Open Anyway** next to Tessera.
+  - It's the same editor in its own window. Exports save straight to your export folder, so **Show in Finder** replaces **Download**. The Settings folder picker is the normal Mac one.
+  - On first open it asks where to save exports, whether to check for updates, whether to open Tessera at login, and what closing the window does (quit or keep running in the Dock). If you already use the `tessera` command, it asks only the last two. You can change all of them in Settings.
+  - It shares your photo library and settings with the `tessera` command (`~/Library/Application Support/Tessera`), and both can run at the same time.
+  - **Help > Third-party Licenses** lists every bundled component. The GPL and LGPL source code for FFmpeg, x264, x265, dav1d, libheif and libde265 is attached to each release.
+- Install with Homebrew: `brew install adityaseth777/tap/tessera`, then run `tessera`. It installs prebuilt packages, so nothing is compiled.
+- First-run setup in the terminal: choose the export folder, whether to check for updates, and whether Tessera runs on demand or in the background (`brew services`). Rerun it with `tessera setup`.
+- Settings dialog: change the export folder with the Finder folder picker, turn update checks on or off, or check now.
+- Optional update check. It asks GitHub for the latest version number only, and only if you turned it on or clicked "Check now".
+- "Show in Finder" after an export.
+- Running `tessera` again opens the copy that's already running, and Tessera moves to a free port if 5173 is taken.
+- A new secret each time Tessera starts. The server only answers requests that carry that launch's secret, so other programs, other accounts on the Mac and web pages can't use it. `tessera`, `./start.sh` and the Mac app open the editor with it for you. Bookmarks and old tabs show a page that says how to open Tessera again: with `tessera`, the Mac app, or `./start.sh` when run from source.
 - MIT license, contributing guide, code of conduct, security policy, and issue and pull request templates.
 - Automated test suite and CI on macOS and Ubuntu.
-- Launch video and a rewritten README.
+- Launch video with an animated README preview, and a rewritten README.
 
 ### Changed
 - Renamed the project from local-collage to **Tessera**.
+- `/exports/` serves only Tessera's own exports (`collage-…` files), never other files that happen to be in the export folder, and marks them so a browser won't run anything in them.
+- Two exports in the same second no longer overwrite each other. The second one gets `-2` added to its name.
+- The export folder can't be an app or another package.
+- A new Tessera data folder is created so that only your user account can open it.
 
 ### Fixed
+- With the `tessera` command and the Mac app sharing one library, changing the export folder in one now takes effect in the other right away, for exports, "Show in Finder" and opening exports.
+- Settings, the media library index and the color lookup tables could fail to save, or lose a change, when two Tessera processes wrote them at the same moment.
 - Display P3 previews and exports failed on anything but macOS, because the P3 profile was read from a macOS system folder. Tessera now ships a public-domain (CC0) Display P3 profile that matches Apple's to within 1 code value.
 
 ## [0.1.0] - 2026-11-02
