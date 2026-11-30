@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -53,9 +54,16 @@ def load_index() -> dict:
 
 
 def _save_index(idx: dict):
-    tmp = INDEX.with_suffix(".tmp")
-    tmp.write_text(json.dumps(idx, indent=1))
-    tmp.replace(INDEX)
+    # A temp file of its own, so a rename can't fail or clobber another writer even next to an older Tessera
+    # that writes index.tmp without taking the lock.
+    fd, tmp = tempfile.mkstemp(dir=MEDIA_DIR, prefix="index.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(idx, indent=1))
+        os.replace(tmp, INDEX)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 @contextmanager

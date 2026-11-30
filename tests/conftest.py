@@ -28,4 +28,23 @@ def isolated_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "CACHE_DIR", ws / "cache")
     monkeypatch.setattr(media, "INDEX", ws / "media" / "index.json")
     monkeypatch.setattr(render, "EXPORT_DIR", tmp_path / "exports")
+    # The source-mode default export folder (media.ROOT / "exports") too: the server re-reads settings before it
+    # uses the folder, and that must land in tmp_path, not in the repo.
+    monkeypatch.setattr(media, "ROOT", tmp_path)
     return ws
+
+
+@pytest.fixture
+def anon():
+    """A test client with no token: what any other program, account or web page gets."""
+    import server
+    server.app.config["TESTING"] = True
+    return server.app.test_client()
+
+
+@pytest.fixture
+def client(anon):
+    """A test client that sends this server's per-launch token on every request, as the app and launchers do."""
+    import server
+    anon.environ_base["HTTP_X_TESSERA_TOKEN"] = server.TOKEN
+    return anon

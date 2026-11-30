@@ -1,13 +1,15 @@
 // Tessera.app shell: a native window around the unchanged local Tessera server.
 //
-// It starts `Resources/python/bin/python3.14 -I -B Resources/app/launch.py` as a child process,
-// waits until GET /api/capabilities reports {"app": "Tessera", "install": "app"}, then shows the
-// editor in a WKWebView. It also exposes window.tesseraNative to the page (see bridgeScript) and
-// calls window.tesseraEditor for its menus.
+// It starts `Resources/python/bin/python3.14 -I -B Resources/app/launch.py` as a child process with a
+// fresh per-launch secret in TESSERA_TOKEN, waits until that child is listening on its port and
+// GET /api/capabilities (sent with X-Tessera-Token) reports {"app": "Tessera", "install": "app"} with
+// "proof" = sha256("tessera-proof:" + token), then loads /?token=<token> in a WKWebView. The server
+// swaps that for a session cookie and redirects to /. The shell also exposes window.tesseraNative to
+// the page (see bridgeScript) and calls window.tesseraEditor for its menus.
 //
-// Build: macapp/shell/build.sh <arm64|x86_64> <out-binary>
+// Build: macapp/shell/build.sh [--dev] <arm64|x86_64> <out-binary>
 //
-// Development overrides (all optional; unset in the shipped app):
+// Development overrides, compiled in only with --dev (-D TESSERA_DEV); release builds ignore them:
 //   TESSERA_SHELL_PYTHON      python interpreter to run instead of Resources/python/bin/python3.14
 //   TESSERA_SHELL_APPDIR      folder holding launch.py and server.py instead of Resources/app
 //   TESSERA_SHELL_HELPERS     folder put first on the server's PATH instead of Contents/Helpers
@@ -18,9 +20,12 @@
 //   TESSERA_SHELL_INSPECTABLE=1 allow Safari's Web Inspector
 //   TESSERA_SHELL_SELFTEST=<dir>  after the editor loads, write <dir>/selftest.json and
 //                             <dir>/snapshot.png; with TESSERA_SHELL_SELFTEST_QUIT=1, quit afterwards
+//   TESSERA_SHELL_SELFTEST_PROBES=<path>|<path>  the self-test also records openFile(path) for each
 
 import AppKit
+import CryptoKit
 import Darwin
+import Security
 import ServiceManagement
 import UniformTypeIdentifiers
 import WebKit
@@ -28,10 +33,21 @@ import WebKit
 let gitHubURL = URL(string: "https://github.com/AdityaSeth777/Tessera")!
 let preferredPort = 5180
 let startupTimeout: TimeInterval = 30
+let tokenHeader = "X-Tessera-Token"
 
 func env(_ key: String) -> String? {
     guard let v = ProcessInfo.processInfo.environment[key], !v.isEmpty else { return nil }
     return v
+}
+
+/// A TESSERA_SHELL_* development override. Always nil in release builds, so nothing in the
+/// launch environment (`launchctl setenv`, `open --env`) can redirect the shipped app.
+func devEnv(_ key: String) -> String? {
+    #if TESSERA_DEV
+    return env(key)
+    #else
+    return nil
+    #endif
 }
 
 func fileURL(_ path: String) -> URL {
@@ -45,6 +61,59 @@ func canonicalPath(_ path: String) -> String {
 
 func isInside(_ path: String, _ root: String) -> Bool {
     path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+}
+
+/// The home folder the server child sees (it inherits HOME), for its default export folder.
+func homeDirectory() -> String {
+    env("HOME") ?? NSHomeDirectory()
+}
+
+/// Folders too broad to trust as "the export folder": opening or revealing anything inside them
+/// would no longer mean "Tessera's own exports". Subfolders of these are fine.
+func isBroadRoot(_ canonical: String) -> Bool {
+    let home = homeDirectory()
+    let broad = ["/", home, "/Users", "/Volumes", "/System", "/Library", home + "/Library", "/Applications",
+                 home + "/Applications", "/private", "/private/var", "/private/tmp", "/private/etc", "/tmp", "/var",
+                 "/etc", "/usr", "/bin", "/sbin", "/opt", "/cores", "/dev", "/Network"]
+    if broad.contains(where: { canonicalPath($0) == canonical }) { return true }
+    return FileManager.default.fileExists(atPath: canonical) && NSWorkspace.shared.isFilePackage(atPath: canonical)
+}
+
+/// 32 random bytes as unpadded base64url: the per-launch secret shared with the server child.
+func makeToken() -> String? {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+    return Data(bytes).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+}
+
+/// What /api/capabilities must report as "proof" for a server that knows `token`.
+func proofFor(_ token: String) -> String {
+    SHA256.hash(data: Data("tessera-proof:\(token)".utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
+/// True when process `pid` itself holds a listening TCP socket on `port`. Checked before the shell
+/// sends its token anywhere, so a process that grabbed the port between choosePort() and the
+/// child's bind never sees the token (the child then fails to bind and exits).
+func processListens(_ pid: pid_t, on port: Int) -> Bool {
+    let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    guard size > 0 else { return false }
+    let stride = MemoryLayout<proc_fdinfo>.stride
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / stride + 16)
+    let got = fds.withUnsafeMutableBytes { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count)) }
+    guard got > 0 else { return false }
+    for fd in fds.prefix(Int(got) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+        var info = socket_fdinfo()
+        let want = Int32(MemoryLayout<socket_fdinfo>.size)
+        guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, want) == want,
+              info.psi.soi_kind == SOCKINFO_TCP else { continue }
+        let tcp = info.psi.soi_proto.pri_tcp
+        let lport = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+        if lport == port && tcp.tcpsi_state == TSI_S_LISTEN { return true }
+    }
+    return false
 }
 
 // MARK: - Layout
@@ -66,16 +135,16 @@ struct Layout {
         let bundle = Bundle.main
         let resources = bundle.resourceURL ?? bundle.bundleURL
         let home = NSHomeDirectory()
-        let logDir = env("TESSERA_SHELL_LOGDIR").map(fileURL)
+        let logDir = devEnv("TESSERA_SHELL_LOGDIR").map(fileURL)
             ?? fileURL(home).appendingPathComponent("Library/Logs/Tessera")
         return Layout(
             isAppBundle: bundle.bundleURL.pathExtension == "app",
             bundlePath: bundle.bundleURL.path,
-            python: env("TESSERA_SHELL_PYTHON").map(fileURL) ?? resources.appendingPathComponent("python/bin/python3.14"),
-            appDir: env("TESSERA_SHELL_APPDIR").map(fileURL) ?? resources.appendingPathComponent("app"),
-            helpers: env("TESSERA_SHELL_HELPERS").map(fileURL) ?? bundle.bundleURL.appendingPathComponent("Contents/Helpers"),
+            python: devEnv("TESSERA_SHELL_PYTHON").map(fileURL) ?? resources.appendingPathComponent("python/bin/python3.14"),
+            appDir: devEnv("TESSERA_SHELL_APPDIR").map(fileURL) ?? resources.appendingPathComponent("app"),
+            helpers: devEnv("TESSERA_SHELL_HELPERS").map(fileURL) ?? bundle.bundleURL.appendingPathComponent("Contents/Helpers"),
             licenses: resources.appendingPathComponent("licenses"),
-            dataDir: env("TESSERA_SHELL_HOME").map(fileURL)
+            dataDir: devEnv("TESSERA_SHELL_HOME").map(fileURL)
                 ?? fileURL(home).appendingPathComponent("Library/Application Support/Tessera"),
             logFile: logDir.appendingPathComponent("server.log"),
             version: bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")
@@ -100,7 +169,7 @@ final class Prefs {
     private var values: [String: Any] = [:]
 
     init() {
-        file = env("TESSERA_SHELL_PREFS_FILE").map(fileURL)
+        file = devEnv("TESSERA_SHELL_PREFS_FILE").map(fileURL)
         if let file, let d = NSDictionary(contentsOf: file) as? [String: Any] { values = d }
     }
 
@@ -172,6 +241,8 @@ final class ServerController {
     private(set) var process: Process?
     private var stdinPipe: Pipe?
     private(set) var port = 0
+    /// This launch's secret (TESSERA_TOKEN); a new one on every start.
+    private(set) var token = ""
     private var stopping = false
     /// Called on the main thread when the server exits without being asked to, with a description.
     var onUnexpectedExit: ((String) -> Void)?
@@ -179,6 +250,12 @@ final class ServerController {
     init(layout: Layout) { self.layout = layout }
 
     var isRunning: Bool { process?.isRunning ?? false }
+
+    /// True once the child itself (not some other process) is listening on its port.
+    var childIsListening: Bool {
+        guard let p = process, p.isRunning else { return false }
+        return processListens(p.processIdentifier, on: port)
+    }
 
     enum StartError: LocalizedError {
         case missingFiles(String), noPort, spawn(String)
@@ -196,8 +273,10 @@ final class ServerController {
         for url in [layout.python, layout.launchScript] where !fm.fileExists(atPath: url.path) {
             throw StartError.missingFiles(url.path)
         }
+        guard let token = makeToken() else { throw StartError.spawn("macOS couldn't create a random key.") }
         guard let port = choosePort() else { throw StartError.noPort }
         self.port = port
+        self.token = token
 
         try? fm.createDirectory(at: layout.dataDir, withIntermediateDirectories: true)
         let log = try openLog()
@@ -212,6 +291,7 @@ final class ServerController {
         e["TESSERA_INSTALL"] = "app"
         e["TESSERA_HOME"] = layout.dataDir.path
         e["PORT"] = String(port)
+        e["TESSERA_TOKEN"] = token
         e["NO_BROWSER"] = "1"
         e["PYTHONDONTWRITEBYTECODE"] = "1"
         e["PATH"] = "\(layout.helpers.path):/usr/bin:/bin:/usr/sbin:/sbin"
@@ -252,7 +332,9 @@ final class ServerController {
             try? fm.removeItem(at: old)
             try? fm.moveItem(at: url, to: old)
         }
-        if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
+        if !fm.fileExists(atPath: url.path) {
+            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
         let h = try FileHandle(forWritingTo: url)
         h.seekToEndOfFile()
         return h
@@ -443,7 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window.contentView = container
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = env("TESSERA_SHELL_EPHEMERAL") == "1" ? .nonPersistent() : .default()
+        config.websiteDataStore = devEnv("TESSERA_SHELL_EPHEMERAL") == "1" ? .nonPersistent() : .default()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "tessera")
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isElementFullscreenEnabled = true
@@ -453,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = false
-        if #available(macOS 13.3, *) { webView.isInspectable = env("TESSERA_SHELL_INSPECTABLE") == "1" }
+        if #available(macOS 13.3, *) { webView.isInspectable = devEnv("TESSERA_SHELL_INSPECTABLE") == "1" }
         show(makeLoadingView())
     }
 
@@ -509,6 +591,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         poll(generation: generation, deadline: Date().addingTimeInterval(startupTimeout))
     }
 
+    /// A request to our own server, carrying this launch's token.
+    func apiRequest(_ path: String) -> URLRequest {
+        var r = URLRequest(url: URL(string: "\(origin)\(path)")!)
+        r.setValue(server.token, forHTTPHeaderField: tokenHeader)
+        return r
+    }
+
+    /// The first page: the server trades the token for a session cookie and redirects to "/".
+    var bootstrapURL: URL { URL(string: "\(origin)/?token=\(server.token)")! }
+
+    enum Readiness { case waiting, ready, refused(String) }
+
     func poll(generation: Int, deadline: Date) {
         guard generation == startGeneration, server.isRunning else { return }  // exit handler shows the error
         if Date() > deadline {
@@ -516,19 +610,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             showStopped("Tessera didn't start within \(Int(startupTimeout)) seconds. The last lines of its log are below.")
             return
         }
-        let url = URL(string: "\(origin)/api/capabilities")!
-        http.dataTask(with: url) { data, response, _ in
-            var ready = false
-            if let data, (response as? HTTPURLResponse)?.statusCode == 200,
-               let caps = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                ready = caps["app"] as? String == "Tessera" && caps["install"] as? String == "app"
+        let again = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.poll(generation: generation, deadline: deadline) } }
+        // Never send the token until our own child holds the port: whoever else answers there could keep it.
+        guard server.childIsListening else { again(); return }
+        let expectedProof = proofFor(server.token)
+        let port = server.port
+        http.dataTask(with: apiRequest("/api/capabilities")) { data, response, _ in
+            var state = Readiness.waiting
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let caps = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            if status == 200, let caps {
+                let isAppServer = caps["app"] as? String == "Tessera" && caps["install"] as? String == "app"
+                if isAppServer && caps["proof"] as? String == expectedProof {
+                    state = .ready
+                } else {
+                    state = .refused("Something other than Tessera's own server answered on port \(port), "
+                        + "so Tessera didn't open it. Restart Tessera to try again.")
+                }
+            } else if status == 403 {
+                state = .refused("Tessera's server didn't accept the app's key. Restart Tessera to try again; "
+                    + "if this keeps happening, download Tessera again.")
             }
             DispatchQueue.main.async {
                 guard generation == self.startGeneration else { return }
-                if ready {
-                    self.webView.load(URLRequest(url: URL(string: "\(self.origin)/")!))
-                } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.poll(generation: generation, deadline: deadline) }
+                switch state {
+                case .ready:
+                    self.webView.load(URLRequest(url: self.bootstrapURL))
+                case .refused(let why):
+                    self.showStopped(why)
+                    self.server.stop()
+                case .waiting:
+                    again()
                 }
             }
         }.resume()
@@ -810,11 +922,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         case "pickFolder":
             pickFolder(initial: args["path"] as? String) { replyHandler($0 ?? NSNull(), nil) }
         case "revealFile", "openFile":
-            guard let path = args["path"] as? String else { replyHandler(false, nil); return }
-            allowedPath(path) { [weak self] allowed in
-                guard let self, let allowed else { replyHandler(false, nil); return }
-                replyHandler(cmd == "revealFile" ? self.reveal(allowed) : self.open(allowed), nil)
-            }
+            guard let path = args["path"] as? String, let allowed = allowedPath(path) else { replyHandler(false, nil); return }
+            replyHandler(cmd == "revealFile" ? reveal(allowed) : open(allowed), nil)
         case "getLoginItem":
             replyHandler(loginItemState(), nil)
         case "setLoginItem":
@@ -865,26 +974,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
-    /// The export folder (from the server's settings) and the Tessera data folder.
-    func allowedRoots(_ completion: @escaping ([String]) -> Void) {
-        var roots = [canonicalPath(layout.dataDir.path)]
-        http.dataTask(with: URL(string: "\(origin)/api/settings")!) { data, _, _ in
-            if let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let dir = s["exportDir"] as? String, dir.hasPrefix("/") {
-                roots.append(canonicalPath(dir))
-            }
-            DispatchQueue.main.async { completion(roots) }
-        }.resume()
+    /// The export folder, read from <dataDir>/settings.json on disk each time (never over HTTP, which
+    /// the page could influence), canonicalized. nil when it's missing, relative or too broad.
+    func exportDir() -> String? {
+        var dir: Any? = homeDirectory() + "/Pictures/Tessera"  // settings.defaults() for the app
+        let file = layout.dataDir.appendingPathComponent("settings.json")
+        if let data = try? Data(contentsOf: file),
+           let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any], s.keys.contains("exportDir") {
+            dir = s["exportDir"]
+        }
+        guard let path = dir as? String, path.hasPrefix("/") else { return nil }
+        let canonical = canonicalPath(path)
+        return isBroadRoot(canonical) ? nil : canonical
+    }
+
+    /// The export folder and the Tessera data folder.
+    func allowedRoots() -> [String] {
+        [canonicalPath(layout.dataDir.path)] + (exportDir().map { [$0] } ?? [])
     }
 
     /// The canonical path if it exists inside an allowed root, else nil.
-    func allowedPath(_ path: String, completion: @escaping (URL?) -> Void) {
-        guard path.hasPrefix("/") else { completion(nil); return }
+    func allowedPath(_ path: String) -> URL? {
+        guard path.hasPrefix("/") else { return nil }
         let resolved = canonicalPath(path)
-        allowedRoots { roots in
-            let ok = FileManager.default.fileExists(atPath: resolved) && roots.contains { isInside(resolved, $0) }
-            completion(ok ? URL(fileURLWithPath: resolved) : nil)
-        }
+        let ok = FileManager.default.fileExists(atPath: resolved) && allowedRoots().contains { isInside(resolved, $0) }
+        return ok ? URL(fileURLWithPath: resolved) : nil
     }
 
     func reveal(_ url: URL) -> Bool {
@@ -907,7 +1021,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             ?? UTType(filenameExtension: url.pathExtension)
-        guard let type, type.conforms(to: .image) || type.conforms(to: .audiovisualContent) else { return false }
+        guard let type, type.conforms(to: .image) || type.conforms(to: .audiovisualContent),
+              !type.conforms(to: .svg)  // SVG usually opens in a browser, where its scripts run
+        else { return false }
         return ws.open(url)
     }
 
@@ -1011,20 +1127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     /// /exports/<name> -> the real file in the export folder, opened in its default app.
     func openExport(_ url: URL) {
         let name = (String(url.path.dropFirst("/exports/".count)) as NSString).lastPathComponent
-        guard !name.isEmpty, name != ".", name != ".." else { NSSound.beep(); return }
-        http.dataTask(with: URL(string: "\(origin)/api/settings")!) { data, _, _ in
-            var dir: String?
-            if let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                dir = s["exportDir"] as? String
-            }
-            DispatchQueue.main.async {
-                guard let dir else { NSSound.beep(); return }
-                self.allowedPath((dir as NSString).appendingPathComponent(name)) { allowed in
-                    if let allowed, self.open(allowed) { return }
-                    NSSound.beep()
-                }
-            }
-        }.resume()
+        guard !name.isEmpty, name != ".", name != "..", let dir = exportDir(),
+              let allowed = allowedPath((dir as NSString).appendingPathComponent(name)), open(allowed)
+        else { NSSound.beep(); return }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1051,7 +1156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if server.isRunning { webView.reload() }  // the editor restores its collage from localStorage
+        // Load through the token again (not reload()) in case the session cookie went with it;
+        // the editor restores its collage from localStorage.
+        if server.isRunning { webView.load(URLRequest(url: bootstrapURL)) }
     }
 
     // MARK: Downloads (fallback; the app normally uses Show in Finder)
@@ -1147,7 +1254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: Development self-test
 
     func runSelfTestIfRequested() {
-        guard let dir = env("TESSERA_SHELL_SELFTEST").map(fileURL) else { return }
+        #if TESSERA_DEV
+        guard let dir = devEnv("TESSERA_SHELL_SELFTEST").map(fileURL) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSLog("Tessera self-test: window number %d, port %d", window.windowNumber, server.port)
         let js = """
@@ -1167,7 +1275,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               r.openOutside = await n.openFile('/System/Applications/Calculator.app');
               r.openTraversal = await n.openFile(\(jsonString(layout.dataDir.path)) + '/../../../../../etc/hosts');
             }
+            r.shellExportDir = \(jsonString(exportDir() ?? "(none)"));
+            r.shellRoots = \(jsonString(allowedRoots().joined(separator: "|")));
+            r.probes = {};
+            for (const p of \(jsonString(devEnv("TESSERA_SHELL_SELFTEST_PROBES") ?? "")).split('|').filter(Boolean)) {
+              r.probes[p] = n ? await n.openFile(p) : null;
+            }
+            r.href = location.href;
             r.caps = await (await fetch('/api/capabilities')).json();
+            const bare = await fetch('/api/capabilities', { credentials: 'omit' });
+            r.withoutCookie = { status: bare.status, body: await bare.text() };
             if (window.tesseraEditor && window.tesseraEditor.isBusy) r.busy = window.tesseraEditor.isBusy();
             return JSON.stringify(r);
             """
@@ -1184,10 +1301,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                        let png = rep.representation(using: .png, properties: [:]) {
                         try? png.write(to: dir.appendingPathComponent("snapshot.png"))
                     }
-                    if env("TESSERA_SHELL_SELFTEST_QUIT") == "1" { NSApp.terminate(nil) }
+                    if devEnv("TESSERA_SHELL_SELFTEST_QUIT") == "1" { NSApp.terminate(nil) }
                 }
             }
         }
+        #endif
     }
 }
 

@@ -1,18 +1,30 @@
 #!/bin/bash
 # Builds the Tessera.app shell executable (Contents/MacOS/Tessera) for one architecture.
 #
-#   macapp/shell/build.sh <arm64|x86_64> <out-binary>
+#   macapp/shell/build.sh [--dev] <arm64|x86_64> <out-binary>
 #
 # Needs only the Command Line Tools (swiftc + macOS SDK); no Xcode project. The result targets
 # macOS 13.0 and is unsigned (the bundle script signs the whole app, inside-out).
+#
+# --dev compiles in the TESSERA_SHELL_* development overrides and the self-test (-D TESSERA_DEV).
+# Release builds (no --dev) ignore those environment variables entirely.
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-  echo "usage: $0 <arm64|x86_64> <out-binary>" >&2
+dev_flags=()
+args=()
+for a in "$@"; do
+  case "$a" in
+    --dev) dev_flags=(-D TESSERA_DEV) ;;
+    -*) echo "error: unknown option '$a'" >&2; exit 2 ;;
+    *) args+=("$a") ;;
+  esac
+done
+if [ ${#args[@]} -ne 2 ]; then
+  echo "usage: $0 [--dev] <arm64|x86_64> <out-binary>" >&2
   exit 2
 fi
-arch=$1
-out=$2
+arch=${args[0]}
+out=${args[1]}
 case "$arch" in
   arm64|x86_64) ;;
   *) echo "error: arch must be arm64 or x86_64, not '$arch'" >&2; exit 2 ;;
@@ -31,7 +43,9 @@ xcrun swiftc \
   -target "$arch-apple-macos13.0" \
   -module-name Tessera \
   -module-cache-path "$tmp/module-cache" \
+  ${dev_flags[@]+"${dev_flags[@]}"} \
   -framework AppKit -framework WebKit -framework ServiceManagement -framework UniformTypeIdentifiers \
+  -framework Security -framework CryptoKit \
   -Xlinker -dead_strip \
   -o "$out" \
   "$here/main.swift"
@@ -49,4 +63,6 @@ if [ "$minos" != "13.0" ]; then
   echo "error: minos is $minos, expected 13.0" >&2
   exit 1
 fi
-echo "built $out ($arch, minos $minos, $(wc -c < "$out" | tr -d ' ') bytes)"
+kind=release
+[ ${#dev_flags[@]} -gt 0 ] && kind=dev
+echo "built $out ($arch, $kind, minos $minos, $(wc -c < "$out" | tr -d ' ') bytes)"

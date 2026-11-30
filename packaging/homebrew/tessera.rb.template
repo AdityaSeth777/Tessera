@@ -63,14 +63,20 @@ class Tessera < Formula
     port = free_port
     pid = spawn({ "TESSERA_HOME" => testpath.to_s }, bin/"tessera", "--port", port.to_s, "--no-browser", in: :close)
     begin
+      # The server only answers requests that carry this launch's secret, which it writes to a 0600 file.
+      token_file = testpath/"server-#{port}.token"
+      url = "http://127.0.0.1:#{port}/api/capabilities"
       output = ""
       30.times do
         sleep 1
-        output = shell_output("curl -s http://127.0.0.1:#{port}/api/capabilities || true")
-        break if output.include?("Tessera")
+        next unless token_file.exist?
+
+        output = shell_output("curl -s -H 'X-Tessera-Token: #{token_file.read.strip}' #{url} || true")
+        break if output.include?('"app":"Tessera"')
       end
       assert_match '"app":"Tessera"', output
       assert_match '"install":"homebrew"', output
+      assert_match "Open Tessera", shell_output("curl -s #{url} || true")
     ensure
       Process.kill("TERM", pid)
       Process.wait(pid)

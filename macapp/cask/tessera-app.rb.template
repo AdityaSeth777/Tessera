@@ -21,16 +21,17 @@ cask "tessera-app" do
 
   app "Tessera.app"
 
-  uninstall quit: "io.github.adityaseth777.tessera"
+  uninstall quit: "in.adityaseth.tessera"
 
-  # Only files owned by the app's bundle id. ~/Library/Application Support/Tessera (your photo
-  # library and settings) is shared with the `tessera` formula, so it is never removed here.
+  # Only the app's own files: its bundle-id folders and its log folder. ~/Library/Application Support/Tessera
+  # (your photo library and settings) is shared with the `tessera` formula, so it is never removed here.
   zap trash: [
-    "~/Library/Caches/io.github.adityaseth777.tessera",
-    "~/Library/HTTPStorages/io.github.adityaseth777.tessera",
-    "~/Library/Preferences/io.github.adityaseth777.tessera.plist",
-    "~/Library/Saved Application State/io.github.adityaseth777.tessera.savedState",
-    "~/Library/WebKit/io.github.adityaseth777.tessera",
+    "~/Library/Caches/in.adityaseth.tessera",
+    "~/Library/Logs/Tessera",
+    "~/Library/HTTPStorages/in.adityaseth.tessera",
+    "~/Library/Preferences/in.adityaseth.tessera.plist",
+    "~/Library/Saved Application State/in.adityaseth.tessera.savedState",
+    "~/Library/WebKit/in.adityaseth.tessera",
   ]
 
   caveats <<~EOS
@@ -41,6 +42,8 @@ cask "tessera-app" do
     You only need to do this once per version.
 
     Tessera.app shares its photo library and settings with the `tessera` command-line
-    formula (~/Library/Application Support/Tessera).
+    formula (~/Library/Application Support/Tessera). If you use both, keep the formula
+    up to date too:
+      brew upgrade tessera
   EOS
 end

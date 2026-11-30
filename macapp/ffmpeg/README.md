@@ -112,6 +112,11 @@ are in `versions.env`:
 | x265 4.3 | GPLv2+ | `x265_4.3.tar.gz` |
 | dav1d 1.5.5 | BSD-2-Clause | `dav1d-1.5.5.tar.xz` (not required by its license; shipped for completeness) |
 
+The app has more GPL/LGPL code than FFmpeg: the pillow-heif wheel bundles x265 (GPL-2.0),
+libheif and libde265 (LGPL-3.0) in `site-packages/pillow_heif/.dylibs/`. Their sources are
+pinned separately in `macapp/licenses/bundled-sources.env` (the x265 tarball is the same one as
+above), and the release workflow attaches them next to these.
+
 Also publish the build scripts (this folder) at the release tag. They count as the "scripts
 used to control compilation and installation". The repository being public at that tag
 covers this. nasm, cmake, meson, ninja and pkgconf are build tools only: they are not part

@@ -3,6 +3,8 @@
 
 import hashlib
 import io
+import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -327,7 +329,17 @@ def lut_path(cache_dir: Path, primaries: str, transfer: str, target: str, peak: 
     if not p.exists():
         size = 33 if transfer == "sdr" else 65
         if target == "hlg":
-            p.write_text(build_cube_hlg(primaries, transfer, size))
+            cube = build_cube_hlg(primaries, transfer, size)
         else:
-            p.write_text(build_cube(primaries, transfer, target, size, peak))
+            cube = build_cube(primaries, transfer, target, size, peak)
+        # Write a temp file and rename it, so another export (or another Tessera sharing this cache) never reads a
+        # half-written LUT.
+        fd, tmp = tempfile.mkstemp(dir=cache_dir, prefix=p.stem + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(cube)
+            os.replace(tmp, p)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
     return p

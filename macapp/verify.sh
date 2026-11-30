@@ -3,16 +3,21 @@
 #
 #   macapp/verify.sh <path/to/Tessera.app> <arm64|x86_64> [--skip-smoke]
 #
-# 1. codesign --verify --deep --strict, and every Mach-O's own signature
-# 2. Info.plist (bundle id, minimum macOS, icon) and the expected layout
-# 3. every Mach-O: exactly one architecture (= target), minos <= 13.0, loads nothing outside
-#    /usr/lib, /System and the bundle (no /opt/homebrew, /usr/local), no absolute rpaths
+# 1. codesign --verify --deep --strict, the app's and the helpers' identifiers, and every
+#    Mach-O's own signature
+# 2. Info.plist (bundle id, minimum macOS, copyright) and the expected layout
+# 3. every Mach-O (thin or universal): exactly one architecture (= target), minos <= 13.0, loads
+#    nothing outside /usr/lib, /System and the bundle, no absolute rpaths, and no Homebrew path
+#    (/opt/homebrew, /usr/local/Cellar, /usr/local/opt, /usr/local/Homebrew) anywhere in its bytes
 # 4. symlinks stay inside the bundle
 # 5. smoke test on a read-only COPY: starts the bundled Python + launch.py like the shell does
-#    (scratch TESSERA_HOME and HOME, free port, PATH = Contents/Helpers + system dirs), imports a
-#    PNG, a HEIC and a 2 s clip made with the bundled ffmpeg, exports one still (JPEG Display P3)
-#    and one video (HEVC 10-bit .mov), probes them with the bundled ffprobe, then closes stdin
-#    and checks the server and its process group stop. Nothing may be written into the bundle.
+#    (scratch TESSERA_HOME and HOME, free port, a per-launch TESSERA_TOKEN, PATH =
+#    Contents/Helpers + system dirs). Checks the token protocol (403 without it, the proof in
+#    /api/capabilities, /?token= sets the cookie, the 0600 token file), imports a PNG, a HEIC and
+#    a 2 s clip made with the bundled ffmpeg, exports one still (JPEG Display P3) and one video
+#    (HEVC 10-bit .mov), probes them with the bundled ffprobe, then closes stdin and checks the
+#    server and its process group stop and the token file is gone. Nothing may be written into
+#    the bundle.
 # 6. the repo's tests/test_video.py with Contents/Helpers first on PATH (bundled ffmpeg)
 #
 # Environment:
@@ -35,9 +40,11 @@ REPO=$(cd "$HERE/.." && pwd)
 source "$HERE/ffmpeg/versions.env"   # MACOS_MIN
 # shellcheck source=python.env
 source "$HERE/python.env"
+# shellcheck source=macho.sh
+source "$HERE/macho.sh"              # macho_files
 C=$APP/Contents
 R=$C/Resources
-BUNDLE_ID=io.github.adityaseth777.tessera
+BUNDLE_ID=in.adityaseth.tessera
 FAILS=0
 pass() { printf '  ok    %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
@@ -65,6 +72,12 @@ codesign --display --verbose=2 "$APP" 2>&1 | grep -q '^Signature=adhoc' && pass 
   || fail "not an ad-hoc signature"
 codesign --display --verbose=2 "$APP" 2>&1 | grep -q '^Sealed Resources' && pass "resources sealed" \
   || fail "resources not sealed"
+# sign.sh gives each helper its own identifier (a --deep seal would overwrite them with the app's).
+for h in Helpers/ffmpeg:ffmpeg Helpers/ffprobe:ffprobe "Resources/python/bin/python$PBS_PYTHON_MINOR:python"; do
+  f=$C/${h%:*} want=$BUNDLE_ID.${h##*:}
+  got=$(codesign --display --verbose=2 "$f" 2>&1 | sed -n 's/^Identifier=//p')
+  [[ "$got" == "$want" ]] && pass "${h%:*} signed as $got" || fail "${h%:*} identifier is '$got', expected $want"
+done
 
 # ------------------------------------------------------------------ 2. Info.plist and layout
 section "Info.plist and layout"
@@ -74,22 +87,33 @@ plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$C/Info.plist" 2>/dev/null || 
   || fail "LSMinimumSystemVersion is '$(plist LSMinimumSystemVersion)'"
 VERSION=$(plist CFBundleShortVersionString)
 [[ -n "$VERSION" ]] && pass "version $VERSION" || fail "no CFBundleShortVersionString"
+copyright=$(plist NSHumanReadableCopyright)
+if [[ "$copyright" =~ ^Copyright\ ©\ 2026(–20[0-9][0-9])?\ Aditya\ Seth\.\ Includes\ FFmpeg\ \(GPLv2\+\)\.$ ]]; then
+  pass "copyright: $copyright"
+else
+  fail "NSHumanReadableCopyright is '$copyright'"
+fi
+grep -q '@[A-Z][A-Z0-9_]*@' "$C/Info.plist" && fail "unfilled placeholder in Info.plist"
 for f in MacOS/Tessera Helpers/ffmpeg Helpers/ffprobe "Resources/python/bin/python$PBS_PYTHON_MINOR" \
          Resources/app/launch.py Resources/app/server.py Resources/app/collage/__init__.py \
          Resources/app/static/index.html Resources/site-packages Resources/licenses/README.txt \
          Resources/licenses/FFmpeg/FFMPEG-SOURCES.txt Resources/Tessera.icns PkgInfo; do
   [[ -e "$C/$f" ]] && pass "$f" || fail "missing Contents/$f"
 done
-app_ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$R/app/collage/__init__.py")
+app_ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$R/app/collage/__init__.py" 2>/dev/null || true)
 [[ "$app_ver" == "$VERSION" ]] && pass "server version matches ($app_ver)" || fail "server version $app_ver != $VERSION"
 for d in test idlelib tkinter turtledemo ensurepip site-packages/pip; do
   [[ ! -e "$R/python/lib/python$PBS_PYTHON_MINOR/$d" ]] || fail "not pruned: python/lib/python$PBS_PYTHON_MINOR/$d"
 done
 
 # ------------------------------------------------------------------ 3. Mach-O files
-section "Mach-O files (arch $ARCH, minos <= $MACOS_MIN, load paths)"
-n=0 maxmin=0
+section "Mach-O files (arch $ARCH, minos <= $MACOS_MIN, load paths, no Homebrew paths)"
+n=0 maxmin=0 hb=0
+if ! MACHO=$(macho_files "$C"); then
+  fail "could not list the Mach-O files"; MACHO=
+fi
 while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
   n=$((n + 1))
   rel=${f#"$APP"/}
   archs=$(lipo -archs "$f" 2>/dev/null || echo '?')
@@ -103,24 +127,29 @@ while IFS= read -r f; do
     version_le "$m" "$MACOS_MIN" || fail "$rel: minos $m > $MACOS_MIN"
     version_le "$m" "$maxmin" || maxmin=$m
   done
-  # LC_LOAD_DYLIB & co. (skip the first line, the file name, and a dylib's own install name)
+  # LC_LOAD_DYLIB & co.: only the tab-indented lines (not the file name or a universal file's
+  # "(architecture ...)" headers)
   while IFS= read -r dep; do
     case "$dep" in
       /usr/lib/*|/System/Library/*|@rpath/*|@loader_path/*|@executable_path/*) ;;
       *) fail "$rel: loads $dep" ;;
     esac
-  done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
+  done < <(otool -L "$f" | awk '/^\t/ { print $1 }')
   while IFS= read -r rp; do
     case "$rp" in @loader_path*|@executable_path*) ;; *) fail "$rel: LC_RPATH $rp" ;; esac
   done < <(otool -l "$f" | awk '/cmd LC_RPATH/ {getline; getline; print $2}')
   codesign --verify --strict "$f" 2>/dev/null || fail "$rel: own signature invalid"
-done < <(find "$C" -type f -print0 | xargs -0 file -N -F '|' | awk -F'|' '/Mach-O/ { sub(/ \(for architecture [^)]*\)$/, "", $1); print $1 }' | sort -u)
+  # -a: read binaries as text (grep skips binary files otherwise, so nothing would ever match).
+  if found=$(grep -a -o -e /opt/homebrew -e /usr/local/Cellar -e /usr/local/opt -e /usr/local/Homebrew "$f" \
+               | sort -u | paste -sd ' ' -); [[ -n "$found" ]]; then
+    fail "$rel: embeds Homebrew path(s) $found"; hb=1
+  fi
+done <<< "$MACHO"
 [[ $n -gt 0 ]] && pass "$n Mach-O files checked (highest minos $maxmin)" || fail "no Mach-O files found"
-if grep -rlI -e /opt/homebrew -e /usr/local/Cellar "$C/MacOS" "$C/Helpers" >/dev/null 2>&1; then
-  fail "a Homebrew path is embedded in the shell or helpers"
-else
-  pass "no Homebrew paths in MacOS/ or Helpers/"
-fi
+for d in MacOS/Tessera Helpers/ffmpeg Helpers/ffprobe; do
+  grep -qxF "$C/$d" <<< "$MACHO" || fail "$d is not in the Mach-O list"
+done
+[[ $hb == 0 && $n -gt 0 ]] && pass "no Homebrew paths in any Mach-O (MacOS, Helpers, Resources)"
 
 # ------------------------------------------------------------------ 4. symlinks
 section "symlinks"
@@ -158,7 +187,7 @@ else
 
   cat > "$WORK/smoke/smoke.py" <<'PYEOF'
 """Starts the server from a read-only Tessera.app copy like the shell does and exports a still and a video."""
-import json, os, signal, socket, subprocess, sys, time, urllib.request, uuid
+import hashlib, json, os, secrets, signal, socket, stat, subprocess, sys, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 
 contents, work = Path(sys.argv[1]), Path(sys.argv[2])
@@ -219,9 +248,12 @@ base = f"http://127.0.0.1:{port}"
 home = work / "home"
 data = home / "Library" / "Application Support" / "Tessera"
 data.mkdir(parents=True, exist_ok=True)
+token = secrets.token_urlsafe(32)  # the per-launch secret, as the shell passes it
+auth = {"X-Tessera-Token": token}
+token_file = data / f"server-{port}.token"
 env = {"HOME": str(home), "TESSERA_INSTALL": "app", "TESSERA_HOME": str(data), "PORT": str(port),
        "NO_BROWSER": "1", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(work / "tmp"),
-       "PATH": f"{helpers}:/usr/bin:/bin:/usr/sbin:/sbin"}
+       "PATH": f"{helpers}:/usr/bin:/bin:/usr/sbin:/sbin", "TESSERA_TOKEN": token}
 (work / "tmp").mkdir(exist_ok=True)
 log = open(work / "server.log", "wb")
 t0 = time.monotonic()
@@ -230,13 +262,28 @@ proc = subprocess.Popen([str(res / "python/bin/python3.14"), "-I", "-B", str(res
 
 
 def get(path, timeout=5):
-    with urllib.request.urlopen(base + path, timeout=timeout) as r:
+    with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth), timeout=timeout) as r:
         return r.status, r.read()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def raw_get(path, headers=None):
+    """(status, headers, body) without the token header and without following redirects."""
+    req = urllib.request.Request(base + path, headers=headers or {})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=5) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
 
 
 def post_json(path, body):
     req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "Origin": base})
+                                 headers={"Content-Type": "application/json", "Origin": base, **auth})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 
@@ -246,7 +293,8 @@ def upload(path):
     body = (f"--{b}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{path.name}\"\r\n"
             "Content-Type: application/octet-stream\r\n\r\n").encode() + path.read_bytes() + f"\r\n--{b}--\r\n".encode()
     req = urllib.request.Request(base + "/api/media", data=body, method="POST",
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}", "Origin": base})
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}", "Origin": base,
+                                          **auth})
     with urllib.request.urlopen(req, timeout=180) as r:
         up = json.load(r)
     if up.get("errors"):
@@ -282,6 +330,27 @@ try:
             time.sleep(0.05)
     report["startup_s"] = round(time.monotonic() - t0, 2)
     check(bool(caps) and caps.get("install") == "app", f"server up on port {port} in {report['startup_s']} s, install=app")
+    want = hashlib.sha256(f"tessera-proof:{token}".encode()).hexdigest()
+    check(bool(caps) and caps.get("proof") == want, "/api/capabilities proves it knows this launch's token")
+    try:
+        st_mode = token_file.stat().st_mode
+        check(stat.S_IMODE(st_mode) == 0o600 and token_file.read_text() == token,
+              f"token file {token_file.name} holds the token, mode {oct(stat.S_IMODE(st_mode))}")
+    except OSError as e:
+        check(False, f"token file {token_file.name}: {e}")
+    st, hdrs, body = raw_get("/", {"Accept": "text/html"})
+    check(st == 403 and b"<code>" in body and b"tessera" in body.lower(), f"GET / without the token: {st}, the help page")
+    st, hdrs, body = raw_get("/api/capabilities")
+    check(st == 403 and "json" in (hdrs.get("Content-Type") or ""), f"GET /api/capabilities without the token: {st} JSON")
+    st, hdrs, body = raw_get("/?token=not-the-token", {"Accept": "text/html"})
+    check(st == 403, f"GET /?token=<wrong> is refused ({st})")
+    st, hdrs, body = raw_get(f"/?token={token}")
+    cookie = hdrs.get("Set-Cookie") or ""
+    check(st == 302 and hdrs.get("Location", "").endswith("/") and cookie.startswith(f"tessera_{port}={token}")
+          and "HttpOnly" in cookie and "SameSite=Strict" in cookie,
+          f"GET /?token=<token>: {st} to {hdrs.get('Location')}, session cookie set")
+    st, hdrs, html = raw_get("/", {"Cookie": f"tessera_{port}={token}"})
+    check(st == 200 and b"<script" in html, "the cookie opens the editor")
     st, html = get("/")
     check(st == 200 and b"<script" in html, "editor page served")
     check(get("/static/js/app.js")[0] == 200, "app.js served")
@@ -301,9 +370,10 @@ try:
     if ok:
         out = Path(job["path"])
         check(str(out).startswith(str(home)), "export went to the scratch HOME")
+        p3 = (res / "app/collage/assets/DisplayP3.icc").read_bytes()  # the compact P3 profile Tessera embeds
         with Image.open(out) as im:
-            check(im.size == (1600, 800) and b"Display P3" in (im.info.get("icc_profile") or b""),
-                  f"still is {im.size[0]}x{im.size[1]} with a Display P3 profile")
+            check(im.size == (1600, 800) and im.info.get("icc_profile") == p3,
+                  f"still is {im.size[0]}x{im.size[1]} with Tessera's Display P3 profile")
 
     if not vid:
         raise RuntimeError("video export skipped: no bundled ffmpeg")
@@ -327,6 +397,7 @@ try:
     while group() and time.monotonic() - t1 < 10:
         time.sleep(0.05)
     check(rc == 0 and not group(), f"closing stdin stopped the server (exit {rc}) and its process group")
+    check(not token_file.exists(), "the token file was removed on exit")
 except Exception as e:  # noqa: BLE001
     check(False, f"{type(e).__name__}: {e}")
 finally:

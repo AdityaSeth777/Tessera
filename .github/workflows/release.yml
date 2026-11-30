@@ -1,6 +1,12 @@
 name: Release
 
-# Push a tag like v0.3.0 to publish a release and open a formula update in the Homebrew tap.
+# Push a tag like v0.3.0 to publish a release (source tarball, then the Mac app DMGs and the GPL
+# sources) and open one Homebrew tap PR with the formula and the cask.
+#
+# The CLI formula and the Mac app ship together: the tap PR (job "tap") waits for the Mac app
+# builds, which take up to about an hour (90 min timeout) when FFmpeg isn't cached. If the Mac app
+# fails, the PR still opens, with the formula only. If the run is cancelled, no PR opens; update
+# the tap by hand (see macapp/README.md, "How releases are produced").
 on:
   push:
     tags: ["v*"]
@@ -15,9 +21,9 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.tarball.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -85,6 +91,8 @@ jobs:
       VERSION: ${{ needs.release.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -101,20 +109,28 @@ jobs:
             sha256sum -c "Tessera-$VERSION-$label.dmg.sha256"
           done
 
-      # GPL: the exact FFmpeg, x264 and x265 sources (and dav1d) go next to every DMG.
-      - name: Fetch the FFmpeg sources the app was built from
+      # GPL/LGPL: the exact sources go next to every DMG. FFmpeg, x264, x265 (and dav1d) for
+      # Contents/Helpers/ffmpeg; libheif, libde265 and x265 (the same tarball) for the dylibs in
+      # the pillow-heif wheel, plus the pillow-heif source with the script that built them.
+      - name: Fetch the sources the app was built from
         run: |
-          set -a; . macapp/ffmpeg/versions.env; set +a
+          set -a; . macapp/ffmpeg/versions.env; . macapp/licenses/bundled-sources.env; set +a
           mkdir -p sources
-          fetch() {  # <url> <sha256>
+          fetch() {  # <url> <sha256>; a file already fetched must have the same hash
             name=$(basename "$1")
-            curl -fsSL --retry 3 --proto '=https' -o "sources/$name" "$1"
+            if [ ! -f "sources/$name" ]; then
+              curl -fsSL --retry 3 --proto '=https' -o "sources/$name" "$1"
+            fi
             echo "$2  sources/$name" | sha256sum -c -
           }
           fetch "$FFMPEG_URL" "$FFMPEG_SHA256"
           fetch "$X264_URL" "$X264_SHA256"
           fetch "$X265_URL" "$X265_SHA256"
           fetch "$DAV1D_URL" "$DAV1D_SHA256"
+          fetch "$HEIF_X265_URL" "$HEIF_X265_SHA256"
+          fetch "$HEIF_LIBHEIF_URL" "$HEIF_LIBHEIF_SHA256"
+          fetch "$HEIF_LIBDE265_URL" "$HEIF_LIBDE265_SHA256"
+          fetch "$PILLOW_HEIF_SDIST_URL" "$PILLOW_HEIF_SDIST_SHA256"
           ls -la sources
 
       - name: Attach the Mac app and sources to the release
@@ -133,22 +149,29 @@ jobs:
               printf '[Tessera-%s-Intel.dmg](https://github.com/%s/releases/download/%s/Tessera-%s-Intel.dmg) for Intel Macs (macOS 13 or later), or install it with Homebrew:\n\n' "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$VERSION"
               printf '```sh\nbrew install --cask adityaseth777/tap/tessera-app\n```\n\n'
               printf 'Tessera is not notarized by Apple. The first time you open it, macOS blocks it: click Done, then open System Settings > Privacy & Security and click **Open Anyway** next to Tessera.\n\n'
-              printf 'The app includes FFmpeg (GPLv2 or later); its source code is attached below (ffmpeg, x264, x265 and dav1d tarballs).\n'
+              printf "The app and the \`tessera\` command share one photo library. If you use both, update the command too (\`brew upgrade tessera\`).\n\n"
+              printf 'The app includes FFmpeg (GPLv2 or later) and pillow-heif with x265 (GPLv2), libheif and libde265 (LGPLv3). Their source code is attached below (ffmpeg, x264, x265, dav1d, libheif, libde265 and pillow_heif tarballs).\n'
             } >> notes.md
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
           fi
 
-  # One tap PR with the formula and, when the Mac app was released, the cask.
+  # One tap PR with the formula and, when the Mac app was released, the cask. It waits for the
+  # Mac app on purpose (one release, one PR); see the note at the top.
   tap:
     needs: [release, macapp-release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
+    # The tap is written with TESSERA_BOT_TOKEN; this repo only needs to be read.
+    permissions:
+      contents: read
     env:
       VERSION: ${{ needs.release.outputs.version }}
       SHA256: ${{ needs.release.outputs.sha256 }}
       WITH_CASK: ${{ needs.macapp-release.result == 'success' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -170,24 +193,29 @@ jobs:
             exit 0
           fi
           URL="https://github.com/AdityaSeth777/Tessera/releases/download/$GITHUB_REF_NAME/tessera-$VERSION.tar.gz"
+          gh auth setup-git   # git push below authenticates with GH_TOKEN (the bot token) through gh
           gh repo clone AdityaSeth777/homebrew-tap tap -- --depth 1
           # The whole formula is regenerated (new URL, checksum and wheel pins, no stale bottle block).
           python3 packaging/homebrew/generate_formula.py --version "$VERSION" --url "$URL" --sha256 "$SHA256" \
             --out tap/Formula/tessera.rb
           TITLE="tessera $VERSION"
-          FILES="Formula/tessera.rb"
+          FILES=(Formula/tessera.rb)
           if [ "$WITH_CASK" = true ]; then
             python3 macapp/cask/generate_cask.py --version "$VERSION" --from-dir dist --out tap/Casks/tessera-app.rb
             TITLE="tessera $VERSION, tessera-app $VERSION"
-            FILES="$FILES Casks/tessera-app.rb"
+            FILES+=(Casks/tessera-app.rb)
           else
             echo "::warning::The Mac app wasn't released, so this tap PR only updates the formula."
           fi
           cd tap
           git checkout -b "tessera-$VERSION"
-          git add $FILES
+          git add "${FILES[@]}"
           git -c user.name="tessera-bot" -c user.email="tessera-bot@users.noreply.github.com" \
             commit -m "$TITLE"
           git push origin "tessera-$VERSION"
+          CHECKS="CI tests the formula and builds bottles on Apple Silicon and Intel"
+          if [ "$WITH_CASK" = true ]; then
+            CHECKS="$CHECKS, and audits and installs the cask on both"
+          fi
           gh pr create --title "$TITLE" \
-            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). CI tests the formula and builds bottles on Apple Silicon and Intel; when every build passes, the bottles are published and this PR merges itself."
+            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). $CHECKS; when every check passes, the bottles are published and this PR merges itself."

@@ -1,8 +1,12 @@
 name: Mac app
 
 # Builds, signs (ad hoc), verifies and packs Tessera.app for Apple Silicon and Intel.
-# Called by release.yml with the release version; also runs on changes to macapp/ so the app
-# build never rots between releases. See macapp/README.md.
+# Called by release.yml with the release version; also runs on changes to anything that goes into
+# the app (or that verify.sh runs), so the app build never rots between releases and a change that
+# breaks it fails its pull request, not the release. See macapp/README.md.
+#
+# The DMG artifact (tessera-dmg-<arch>) holds Tessera-<version>-<AppleSilicon|Intel>.dmg, its
+# .sha256 and the .buildinfo.txt at its root; release.yml relies on that layout.
 on:
   workflow_call:
     inputs:
@@ -11,15 +15,31 @@ on:
         required: true
         type: string
   pull_request:
+    # Keep this list the same as push.paths below.
     paths:
       - "macapp/**"
       - ".github/workflows/macapp.yml"
+      - "server.py"
+      - "collage/**"
+      - "static/**"
+      - "assets/logo.svg"
+      - "packaging/homebrew/requirements.lock"
+      - "requirements-dev.txt"
+      - "tests/test_video.py"
   push:
-    # Branches only: path filters don't apply to tag pushes, and release.yml builds tags itself.
-    branches: ["**"]
+    # main and dev only (other branches build through their pull request, not twice). Path filters
+    # don't apply to tag pushes, and release.yml builds tags itself.
+    branches: [main, dev]
     paths:
       - "macapp/**"
       - ".github/workflows/macapp.yml"
+      - "server.py"
+      - "collage/**"
+      - "static/**"
+      - "assets/logo.svg"
+      - "packaging/homebrew/requirements.lock"
+      - "requirements-dev.txt"
+      - "tests/test_video.py"
   workflow_dispatch:
 
 permissions:
@@ -114,14 +134,20 @@ jobs:
           codesign --verify --deep --strict "$MNT/Tessera.app"
           diff -rq build/out/Tessera.app "$MNT/Tessera.app"
 
+      - name: Put the build info next to the disk image
+        run: cp "build/out/Tessera-$VERSION-$ARCH.buildinfo.txt" build/dist/
+
+      # Every uploaded path is in build/dist, so the files land at the artifact root (with paths from
+      # several folders, upload-artifact keeps their common parent as the root: dist/... and
+      # release.yml would not find Tessera-<version>-<label>.dmg).
       - name: Upload the disk image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tessera-dmg-${{ matrix.arch }}
           path: |
-            build/dist/*.dmg
-            build/dist/*.dmg.sha256
-            build/out/*.buildinfo.txt
+            build/dist/Tessera-${{ env.VERSION }}-${{ matrix.label }}.dmg
+            build/dist/Tessera-${{ env.VERSION }}-${{ matrix.label }}.dmg.sha256
+            build/dist/Tessera-${{ env.VERSION }}-${{ matrix.arch }}.buildinfo.txt
           if-no-files-found: error
           retention-days: 14
 

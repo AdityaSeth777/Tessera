@@ -1,13 +1,16 @@
 """The `tessera` command: first-run setup, then opens the editor (on demand or via a background service)."""
 
 import argparse
+import hashlib
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -16,22 +19,65 @@ from . import __version__
 
 DEFAULT_PORT = 5173
 HOMEBREW_HOME = Path.home() / "Library" / "Application Support" / "Tessera"
+# What a Tessera server answers without its per-launch token (server.AUTH_ERROR).
+AUTH_ERROR = "Open Tessera with the tessera command or the Tessera app."
 
 
 def _say(msg=""):
     print(msg, flush=True)
 
 
-def _probe(port: int) -> str:
-    """'tessera' if Tessera answers on the port, 'other' if something else holds it, 'free' otherwise."""
+def _capabilities(port: int, token: str | None = None) -> tuple[int, object] | None:
+    """(HTTP status, JSON body or None) from GET /api/capabilities, or None if nothing answers HTTP."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/capabilities",
+                                 headers={"X-Tessera-Token": token} if token else {})
     try:
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/capabilities")
         with urllib.request.urlopen(req, timeout=1.5) as r:
-            return "tessera" if json.load(r).get("app") == "Tessera" else "other"
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.load(e)
+        except Exception:
+            return e.code, None
     except Exception:
-        pass
+        return None
+
+
+def _probe(port: int, token: str | None = None) -> str:
+    """'tessera' if Tessera answers on the port, 'other' if something else holds it, 'free' otherwise."""
+    res = _capabilities(port, token)
+    if res:
+        body = res[1] if isinstance(res[1], dict) else {}
+        # A Tessera we have no token for still says who it is in its 403.
+        return "tessera" if body.get("app") == "Tessera" or body.get("error") == AUTH_ERROR else "other"
     with socket.socket() as s:
         return "other" if s.connect_ex(("127.0.0.1", port)) == 0 else "free"
+
+
+def _proof(token: str) -> str:
+    return hashlib.sha256(f"tessera-proof:{token}".encode()).hexdigest()
+
+
+def _token_file(port: int) -> Path:
+    from . import media  # after TESSERA_HOME is set
+    return media.WORKSPACE / f"server-{port}.token"
+
+
+def _running_token(port: int) -> str | None:
+    """The token of the Tessera running on the port, from the file it keeps while it runs (readable only by this
+    user), if that server proves it knows it."""
+    try:
+        token = _token_file(port).read_text().strip()
+    except OSError:
+        return None
+    res = _capabilities(port, token) if token else None
+    if res and res[0] == 200 and isinstance(res[1], dict) and res[1].get("proof") == _proof(token):
+        return token
+    return None
+
+
+def _editor_url(port: int, token: str) -> str:
+    return f"http://127.0.0.1:{port}/?token={token}"
 
 
 def _free_port(start: int) -> int | None:
@@ -104,7 +150,7 @@ def wizard(settings) -> dict:
     if homebrew:
         _say(f"\n  3/{total}  How do you want to run Tessera?")
         _say("       1) Only when I type `tessera`. It opens the editor; Ctrl+C stops it.  (default)")
-        _say("       2) Always in the background, starting at login. Open it any time at http://127.0.0.1:5173")
+        _say("       2) Always in the background, starting at login. Open the editor any time with `tessera`.")
         changes["runMode"] = _ask("       [1/2] > ", {"1": "on-demand", "2": "background"},
                                   "Please type 1 or 2, or press Enter for 1.", default="on-demand")
 
@@ -123,14 +169,21 @@ def _start_background(port: int, no_browser: bool) -> int:
     if not _service("start"):
         return 1
     for _ in range(60):
-        if _probe(port) == "tessera":
+        token = _running_token(port)  # the service writes it when it starts
+        if token:
             _say(f"  Tessera is running in the background at {url}")
             _say("  Stop it with `brew services stop tessera`, or switch modes with `tessera setup`.")
-            _open(url, no_browser)
+            _open(_editor_url(port, token), no_browser)
             return 0
         time.sleep(0.5)
     _say("  The background service didn't start. See `brew services info tessera` for details.")
     return 1
+
+
+def _restart_hint(background: bool) -> str:
+    if background:
+        return "  Restart it with `brew services restart tessera`, then run `tessera` again."
+    return "  Stop it (Ctrl+C in the window where it's running), then run `tessera` again."
 
 
 def main(argv=None) -> int:
@@ -176,9 +229,19 @@ def main(argv=None) -> int:
     url = f"http://127.0.0.1:{port}"
     state = _probe(port)
     if state == "tessera":
-        if not args.service:
-            _say(f"  Tessera is already running at {url}." + ("" if args.no_browser else " Opening it."))
-            _open(url, args.no_browser)
+        if args.service:
+            return 0
+        if args.no_browser:
+            _say(f"  Tessera is already running at {url}.")
+            return 0
+        token = _running_token(port)
+        if token is None:
+            # Started by an older Tessera, or its token file was deleted: there's no way to open it.
+            _say(f"  Tessera is already running at {url}, but its private link is missing, so it can't be opened.")
+            _say(_restart_hint(install == "homebrew" and s.get("runMode") == "background"))
+            return 1
+        _say(f"  Tessera is already running at {url}. Opening it.")
+        _open(_editor_url(port, token), args.no_browser)
         return 0
     if install == "homebrew" and s.get("runMode") == "background" and not args.service:
         return _start_background(port, args.no_browser)
@@ -195,8 +258,11 @@ def main(argv=None) -> int:
         port = new
 
     os.environ["PORT"] = str(port)
+    # This launch's secret. The server keeps it in a file only this user can read, which is how a later `tessera`
+    # opens it, and opens the browser at /?token=..., which swaps it for a cookie.
+    os.environ["TESSERA_TOKEN"] = secrets.token_urlsafe(32)
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    import server  # reads PORT at import time
+    import server  # reads PORT and TESSERA_TOKEN at import time
     try:
         server.serve(open_browser=not (args.no_browser or args.service), background=args.service)
     except KeyboardInterrupt:

@@ -10,14 +10,18 @@ Writes:
     licenses/FFmpeg/...                  from macapp/ffmpeg/build.sh (FFmpeg, x264, x265, dav1d + sources)
     licenses/Python/...                  CPython (python-build-standalone) and the libraries built into it
     licenses/python-packages/<name>-<version>/...   every wheel in Resources/site-packages
+    licenses/python-packages/pillow_heif-<v>/SOURCES.txt  sources of the GPL/LGPL libraries in that wheel
     licenses/texts/...                   full GPL/LGPL texts referenced by the above
 
-Fails if a wheel ships no license file and has no entry in EXTRA_NOTES, so a new dependency
-can't slip in without its license.
+Fails if a wheel ships no license file and has no entry in BORROWED, so a new dependency
+can't slip in without its license. Also fails if the bundled pillow-heif (and the libheif,
+libde265 and x265 inside it) doesn't match macapp/licenses/bundled-sources.env, whose tarballs
+the release attaches next to the DMGs.
 """
 
 import argparse
 import email.parser
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -39,9 +43,10 @@ BUNDLED_IN = {
     "numpy": "numpy's LICENSE.txt also covers the bundled OpenBLAS (scipy-openblas, BSD-3-Clause) and the "
              "libraries vendored in numpy's sources.",
     "pillow-heif": "pillow-heif bundles libheif (LGPL-3.0) and libde265 (LGPL-3.0) and x265 (GPL-2.0), so its "
-                   "binary wheel is GPL-2.0 as a whole; see LICENSES_bundled.txt for source links. Full license "
+                   "binary wheel is GPL-2.0 as a whole. SOURCES.txt in this folder lists the exact source "
+                   "tarballs, which are published with the release (see ../../README.txt). Full license "
                    "texts: ../../texts/LGPL-3.0.txt, ../../texts/GPL-3.0.txt (LGPL-3.0 builds on it) and "
-                   "../../FFmpeg/FFmpeg-COPYING.GPLv2.",
+                   "../../texts/GPL-2.0.txt.",
 }
 
 # Shown in the index instead of the wheel's metadata, where the binary differs from the source.
@@ -67,6 +72,69 @@ python-build-standalone also links these libraries statically into the interpret
   zstd (BSD-3-Clause, https://github.com/facebook/zstd/blob/dev/LICENSE)
   libuuid from util-linux (BSD-3-Clause)
 It uses macOS's own zlib, libedit and ncurses from /usr/lib.
+"""
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """KEY=value lines of a pinned .env file (no shell logic in these files)."""
+    env = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            env[key] = value.strip().strip('"')
+    return env
+
+
+def check_heif(sp: Path, dist: Path | None, meta, pins: dict[str, str]) -> list[str]:
+    """Problems that make the pinned pillow-heif sources not match what ships (empty if they match)."""
+    if dist is None:
+        return []  # pillow-heif isn't bundled: nothing to publish
+    problems = []
+    if meta["Version"] != pins["PILLOW_HEIF_VERSION"]:
+        problems.append(f"pillow-heif is {meta['Version']} but bundled-sources.env pins "
+                        f"{pins['PILLOW_HEIF_VERSION']}: re-pin libheif, libde265 and x265 from its build_libs.py")
+    dylibs = sp / "pillow_heif" / ".dylibs"
+
+    def one(pattern: str) -> Path | None:
+        found = sorted(dylibs.glob(pattern))
+        if len(found) != 1:
+            problems.append(f"expected one {pattern} in {dylibs}, found {[f.name for f in found]}")
+            return None
+        return found[0]
+
+    heif = one("libheif.*.dylib")
+    if heif and heif.name != f"libheif.{pins['HEIF_LIBHEIF_VERSION']}.dylib":
+        problems.append(f"{heif.name} is not libheif {pins['HEIF_LIBHEIF_VERSION']}")
+    for pattern, want in (("libde265.*.dylib", pins["HEIF_LIBDE265_VERSION"]),
+                          ("libx265.*.dylib", pins["HEIF_X265_BUILD_STRING"])):
+        lib = one(pattern)
+        if lib and not re.search(rb"(?<![0-9A-Za-z.+-])" + re.escape(want.encode()) + rb"\x00", lib.read_bytes()):
+            problems.append(f"{lib.name} doesn't contain the version string {want!r}")
+    return problems
+
+
+HEIF_SOURCES = """\
+Source code of the GPL/LGPL libraries inside pillow-heif {heif} (pillow_heif/.dylibs)
+=====================================================================================
+
+These exact tarballs are attached to the GitHub release of this app:
+  https://github.com/AdityaSeth777/Tessera/releases/tag/v{version}
+They are the files pillow-heif's own macOS wheel build downloads (libheif/build_libs.py in the
+pillow-heif source below), unpatched. Pinned in macapp/licenses/bundled-sources.env.
+
+x265 {x265} (libx265, GPL-2.0-or-later; reports itself as {x265_build})
+  {x265_url}
+  sha256 {x265_sha}
+libheif {libheif} (libheif, LGPL-3.0)
+  {libheif_url}
+  sha256 {libheif_sha}
+libde265 {libde265} (libde265, LGPL-3.0)
+  {libde265_url}
+  sha256 {libde265_sha}
+pillow-heif {heif} source (BSD-3-Clause; includes libheif/build_libs.py, the build script)
+  {sdist_url}
+  sha256 {sdist_sha}
 """
 
 
@@ -112,7 +180,9 @@ def main() -> int:
     ap.add_argument("--version", required=True)
     ap.add_argument("--python-version", required=True)
     ap.add_argument("--pbs-tag", required=True)
+    ap.add_argument("--bundled-sources", type=Path, default=HERE / "bundled-sources.env")
     a = ap.parse_args()
+    pins = read_env(a.bundled_sources)
 
     out = a.resources / "licenses"
     if out.exists():
@@ -164,6 +234,7 @@ def main() -> int:
     dists = {d: read_metadata(d) for d in sorted(sp.glob("*.dist-info"))}
     by_module = {d.name.split("-")[0].lower(): d for d in dists}
     missing = []
+    heif_dist = None
     for dist, meta in dists.items():
         name, version = meta["Name"], meta["Version"]
         key = name.lower().replace("_", "-")
@@ -175,6 +246,16 @@ def main() -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
         note = BUNDLED_IN.get(key, "")
+        if key == "pillow-heif":
+            heif_dist = dist
+            (folder / "SOURCES.txt").write_text(HEIF_SOURCES.format(
+                heif=version, version=a.version, x265=pins["HEIF_X265_VERSION"],
+                x265_build=pins["HEIF_X265_BUILD_STRING"], x265_url=pins["HEIF_X265_URL"],
+                x265_sha=pins["HEIF_X265_SHA256"], libheif=pins["HEIF_LIBHEIF_VERSION"],
+                libheif_url=pins["HEIF_LIBHEIF_URL"], libheif_sha=pins["HEIF_LIBHEIF_SHA256"],
+                libde265=pins["HEIF_LIBDE265_VERSION"], libde265_url=pins["HEIF_LIBDE265_URL"],
+                libde265_sha=pins["HEIF_LIBDE265_SHA256"], sdist_url=pins["PILLOW_HEIF_SDIST_URL"],
+                sdist_sha=pins["PILLOW_HEIF_SDIST_SHA256"]))
         if not files:
             if key not in BORROWED:
                 missing.append(name)
@@ -199,6 +280,21 @@ def main() -> int:
         print(f"error: no license file found for: {', '.join(missing)} (add it to BORROWED in {__file__})",
               file=sys.stderr)
         return 1
+    problems = check_heif(sp, heif_dist, dists.get(heif_dist), pins)
+    if problems:
+        for p in problems:
+            print(f"error: {p} (see {a.bundled_sources})", file=sys.stderr)
+        return 1
+    if heif_dist is not None:
+        heif_folder = f"python-packages/{heif_dist.name.removesuffix('.dist-info')}/"
+        rows += [
+            ("x265 (libx265 in pillow_heif/.dylibs)", pins["HEIF_X265_VERSION"], "GPL-2.0-or-later",
+             heif_folder + "SOURCES.txt"),
+            ("libheif (in pillow_heif/.dylibs)", pins["HEIF_LIBHEIF_VERSION"], "LGPL-3.0",
+             heif_folder + "SOURCES.txt"),
+            ("libde265 (in pillow_heif/.dylibs)", pins["HEIF_LIBDE265_VERSION"], "LGPL-3.0",
+             heif_folder + "SOURCES.txt"),
+        ]
 
     w1 = max(len(r[0]) for r in rows)
     w2 = max(len(r[1]) for r in rows)
@@ -210,11 +306,14 @@ def main() -> int:
         "license. The folder next to each entry holds the full license text.",
         "",
         "ffmpeg and ffprobe (Contents/Helpers) are separate programs licensed under the GNU GPL,",
-        "version 2 or later. Their complete source code (FFmpeg, x264, x265, dav1d) is published as",
-        "assets of the same GitHub release as this app:",
+        "version 2 or later. The pillow-heif wheel contains x265 (GPL-2.0) and libheif and libde265",
+        "(LGPL-3.0), so that wheel's binary is GPL-2.0 as a whole. The complete source code of all of",
+        "them (FFmpeg, x264, x265, dav1d, libheif, libde265 and the pillow-heif source with its build",
+        "script) is published as assets of the same GitHub release as this app:",
         f"  https://github.com/AdityaSeth777/Tessera/releases/tag/v{a.version}",
-        "and the scripts used to build them are in macapp/ffmpeg/ of the repository at that tag.",
-        "See FFmpeg/FFMPEG-SOURCES.txt for the exact versions, checksums and configure line.",
+        "and the scripts used to build FFmpeg are in macapp/ffmpeg/ of the repository at that tag.",
+        "See FFmpeg/FFMPEG-SOURCES.txt for FFmpeg's exact versions, checksums and configure line, and",
+        "SOURCES.txt in the pillow_heif folder under python-packages/ for the pillow-heif libraries.",
         "",
         f"{'Component'.ljust(w1)}  {'Version'.ljust(w2)}  License / folder",
         f"{'-' * w1}  {'-' * w2}  {'-' * 30}",

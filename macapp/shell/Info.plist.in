@@ -3,7 +3,7 @@
 <!-- Placeholders filled in by the app bundler:
        @VERSION@  marketing version, e.g. 0.3.0  (CFBundleShortVersionString; shown in About and to the editor)
        @BUILD@    build number, e.g. 0.3.0 or a CI run number (CFBundleVersion)
-       @YEAR@     copyright year -->
+       @COPYRIGHT_YEARS@  "2026", or "2026–<build year>" (en dash) after 2026 -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleIconFile</key>
 	<string>Tessera</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.adityaseth777.tessera</string>
+	<string>in.adityaseth.tessera</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -41,7 +41,7 @@
 	<key>NSSupportsSuddenTermination</key>
 	<false/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © @YEAR@ Aditya Seth. Includes FFmpeg (GPLv2+).</string>
+	<string>Copyright © @COPYRIGHT_YEARS@ Aditya Seth. Includes FFmpeg (GPLv2+).</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -12,7 +12,7 @@
 #   FFMPEG_SKIP_CHECK=1  don't run macapp/ffmpeg/check.sh on it (CI runs it in its own step)
 #   TESSERA_DOWNLOADS  download cache (default <outdir>/work-<arch>/downloads). Every file is
 #                      checked against its pinned sha256 each time it is used.
-#   BUILD_NUMBER       CFBundleVersion (default: <version>)
+#   BUILD_NUMBER       CFBundleVersion (default: <version>; letters, digits, '.' and '-' only)
 #   PYTHON             host Python >= 3.10, only for FFmpeg's build tools (see macapp/ffmpeg)
 #
 # The bundled interpreter runs pip, compileall and the icon/licence helpers, so building the
@@ -46,10 +46,18 @@ APP=$OUT/Tessera.app
 C=$APP/Contents
 R=$C/Resources
 BUILD_NUMBER=${BUILD_NUMBER:-$VERSION}
+# It goes into a sed replacement and into Info.plist, so only plain characters.
+[[ "$BUILD_NUMBER" =~ ^[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$ ]] || { echo "error: bad BUILD_NUMBER '$BUILD_NUMBER'" >&2; exit 2; }
 T0=$(date +%s)
+# Info.plist copyright: "2026", or "2026–<build year>" (en dash) once the build year is later.
+FIRST_YEAR=2026
+BUILD_YEAR=$(date +%Y)
+if (( BUILD_YEAR > FIRST_YEAR )); then COPYRIGHT_YEARS="$FIRST_YEAR–$BUILD_YEAR"; else COPYRIGHT_YEARS=$FIRST_YEAR; fi
 
 # shellcheck source=python.env
 source "$HERE/python.env"
+# shellcheck source=macho.sh
+source "$HERE/macho.sh"              # macho_files
 # shellcheck source=ffmpeg/versions.env
 source "$HERE/ffmpeg/versions.env"   # MACOS_MIN and the FFmpeg pins
 case "$ARCH" in
@@ -85,11 +93,6 @@ fetch() {
   fi
   echo "$sha  $dir/$file" | shasum -a 256 -c --quiet >&2 || { rm -f "$dir/$file"; die "sha256 mismatch for $file"; }
   echo "$dir/$file"
-}
-
-# macho_files <dir>: every Mach-O file below <dir>, one per line.
-macho_files() {
-  find "$1" -type f -print0 | xargs -0 file -N -F '|' | awk -F'|' '/Mach-O/ { sub(/ \(for architecture [^)]*\)$/, "", $1); print $1 }' | sort -u
 }
 
 # ------------------------------------------------------------------ FFmpeg
@@ -219,7 +222,7 @@ rm -rf "$L/test" "$L/idlelib" "$L/tkinter" "$L/turtledemo" "$L/ensurepip" "$L/tu
        "$L"/lib-dynload/_tkinter.* "$L"/lib-dynload/_test*.so "$L"/lib-dynload/xxlimited*.so \
        "$L"/lib-dynload/_xxtestfuzz*.so "$L"/lib-dynload/_ctypes_test*.so
 SP=$R/site-packages
-rm -rf "$SP/bin" "$SP/numpy/_core/include" "$SP/numpy/_core/lib" "$SP/numpy/f2py" "$SP/numpy/_pyinstaller" \
+rm -rf "${SP:?}/bin" "$SP/numpy/_core/include" "$SP/numpy/_core/lib" "$SP/numpy/f2py" "$SP/numpy/_pyinstaller" \
        "$SP"/pyobjc_core-*.dist-info/include
 find "$SP" -type d \( -name tests -o -name testing_data \) -prune -exec rm -rf {} +
 find "$R" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
@@ -240,6 +243,9 @@ rm -rf "$TMPDIR/import-check-home"
 
 # ------------------------------------------------------------------ one architecture only
 log "thinning to $ARCH"
+MACHO=$(macho_files "$R")
+[[ -n "$MACHO" ]] || die "no Mach-O files found in $R"
+nthin=0
 while IFS= read -r f; do
   archs=$(lipo -archs "$f")
   [[ " $archs " == *" $ARCH "* ]] || die "$f has no $ARCH slice ($archs)"
@@ -247,8 +253,10 @@ while IFS= read -r f; do
     lipo -thin "$ARCH" "$f" -output "$f.thin"
     chmod "$(stat -f %Lp "$f")" "$f.thin"
     mv "$f.thin" "$f"
+    nthin=$((nthin + 1))
   fi
-done < <(macho_files "$R")
+done <<< "$MACHO"
+log "thinned $nthin of $(wc -l <<< "$MACHO" | tr -d ' ') Mach-O files"
 
 # ------------------------------------------------------------------ bytecode
 # unchecked-hash .pyc files are used as-is (no mtime check), so they stay valid after codesign,
@@ -259,10 +267,13 @@ log "compiling bytecode"
 # ------------------------------------------------------------------ shell and Info.plist
 log "building the shell"
 "$HERE/shell/build.sh" "$ARCH" "$C/MacOS/Tessera"
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD_NUMBER/g" -e "s/@YEAR@/$(date +%Y)/g" \
+# @YEAR@ is the older name of @COPYRIGHT_YEARS@; both get the same text. LC_ALL=C: the file is UTF-8
+# (© and the en dash) and sed only has to copy those bytes.
+LC_ALL=C sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD_NUMBER/g" \
+  -e "s/@COPYRIGHT_YEARS@/$COPYRIGHT_YEARS/g" -e "s/@YEAR@/$COPYRIGHT_YEARS/g" \
   "$HERE/shell/Info.plist.in" > "$C/Info.plist"
 plutil -lint -s "$C/Info.plist"
-grep -q '@[A-Z]*@' "$C/Info.plist" && die "unfilled placeholder in Info.plist"
+if grep -q '@[A-Z][A-Z0-9_]*@' "$C/Info.plist"; then die "unfilled placeholder in Info.plist"; fi
 printf 'APPL????' > "$C/PkgInfo"
 
 # ------------------------------------------------------------------ build info

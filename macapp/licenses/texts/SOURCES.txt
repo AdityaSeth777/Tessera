@@ -11,3 +11,5 @@ CPython-3.14-license.rst
     Refresh it when macapp/python.env moves to a new CPython minor version.
 
 macapp/licenses/collect.py copies these into Tessera.app/Contents/Resources/licenses/.
+(The source code of the GPL/LGPL libraries themselves is pinned in ../bundled-sources.env and
+macapp/ffmpeg/versions.env, and attached to each release.)

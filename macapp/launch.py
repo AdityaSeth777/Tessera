@@ -1,7 +1,8 @@
 """Starts the Tessera server inside the Mac app.
 
 The Swift shell runs:  Resources/python/bin/python3.14 -I -B Resources/app/launch.py
-with stdin as a pipe it holds open. When the shell goes away (quit, crash, force quit) the pipe
+with stdin as a pipe it holds open, and this launch's secret in TESSERA_TOKEN (server.py reads it from the
+environment; nothing here needs to touch it). When the shell goes away (quit, crash, force quit) the pipe
 reaches EOF, and this process stops itself and everything it started (ffmpeg exports too).
 
 Layout in the bundle:   Contents/Resources/app/launch.py   (this file, next to server.py)
@@ -48,6 +49,12 @@ def _shutdown(*_):
     # can't be used here: the stdin watchdog calls this from a non-main thread.)
     if not _stopping.acquire(blocking=False):
         return
+    server = sys.modules.get("server")
+    if server is not None:  # os._exit skips atexit, so remove this launch's token file here
+        try:
+            server.remove_token_file()
+        except Exception:
+            pass
     if os.getpgrp() == os.getpid():  # never signal a group we don't lead (e.g. a terminal's)
         try:
             os.killpg(0, signal.SIGTERM)

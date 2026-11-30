@@ -10,12 +10,6 @@ LOCAL = f"http://127.0.0.1:{server.PORT}"
 
 
 @pytest.fixture
-def client():
-    server.app.config["TESTING"] = True
-    return server.app.test_client()
-
-
-@pytest.fixture
 def installed(monkeypatch, tmp_path):
     """Behave like a Homebrew install, with the suggested export folder inside tmp_path."""
     monkeypatch.setattr(settings, "INSTALL", "homebrew")

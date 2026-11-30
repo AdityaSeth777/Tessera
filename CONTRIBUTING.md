@@ -16,8 +16,16 @@ You need macOS, Python 3 and ffmpeg (`brew install ffmpeg`).
 ```sh
 git clone https://github.com/AdityaSeth777/Tessera.git
 cd Tessera
-./start.sh                 # creates .venv, installs requirements, serves http://127.0.0.1:5173
+./start.sh                 # creates .venv, installs requirements, serves http://127.0.0.1:5173 and opens it
 ```
+
+Every request needs the server's per-launch secret (see [Security model](README.md#security-model)), so open the editor with the link `./start.sh` opens, not a bookmark. To call the API with curl, send the secret from `workspace/server-5173.token`:
+
+```sh
+curl -H "X-Tessera-Token: $(cat workspace/server-5173.token)" http://127.0.0.1:5173/api/capabilities
+```
+
+Tests get an authenticated Flask test client from the `client` fixture in `tests/conftest.py` (`anon` has no token).
 
 macOS is the only platform tested by hand. Only the Apple HDR HEIC export needs macOS (ImageIO). CI also runs the tests on Ubuntu, so please keep the Python code free of other macOS-only dependencies.
 
@@ -38,7 +46,7 @@ The [Project layout](README.md#project-layout) and [Architecture](README.md#arch
 | --- | --- |
 | Editor UI, state, undo | `static/js/app.js` |
 | Layout math, templates, auto layout | `static/js/layout.js` |
-| HTTP server, security checks, export jobs | `server.py` |
+| HTTP server, security checks, per-launch secret, export jobs | `server.py` |
 | Import, previews, proxies | `collage/media.py` |
 | Color transforms, LUTs, tone mapping | `collage/color.py` |
 | HDR gain maps | `collage/gainmap.py` |
@@ -82,8 +90,8 @@ Only tagged releases reach users. Everything on `main` in between is unreleased.
    ```sh
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
-4. The **Release** workflow runs the tests, checks the tag matches `__version__`, publishes the GitHub release with the tarball and the CHANGELOG notes, regenerates the formula with `packaging/homebrew/generate_formula.py`, and opens a PR in [homebrew-tap](https://github.com/AdityaSeth777/homebrew-tap).
-5. Nothing else to do. The tap's CI tests the formula and builds bottles on Apple Silicon and Intel; when every build passes, it publishes the bottles and merges the PR. Users get the update with `brew upgrade tessera` a few minutes after you tag.
+4. The **Release** workflow runs the tests, checks the tag matches `__version__`, and publishes the GitHub release with the tarball and the CHANGELOG notes. It then builds the Mac app for Apple Silicon and Intel (`macapp.yml`), attaches both DMGs and the GPL/LGPL source tarballs (FFmpeg, x264, x265, dav1d, and the libraries bundled in pillow-heif), and opens **one** PR in [homebrew-tap](https://github.com/AdityaSeth777/homebrew-tap) with the regenerated `Formula/tessera.rb` and `Casks/tessera-app.rb`. That PR opens only after both Mac builds finish, which takes up to about an hour when FFmpeg isn't cached. See [macapp/README.md](macapp/README.md).
+5. Nothing else to do. The tap's CI tests the formula, builds bottles, and audits and installs the cask on Apple Silicon and Intel; when everything passes, it publishes the bottles and merges the PR. Users get the update with `brew upgrade tessera` or `brew upgrade --cask tessera-app`.
 
 If you change Python dependencies in `requirements.txt`, refresh the pins the formula uses:
 

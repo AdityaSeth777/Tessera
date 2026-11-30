@@ -51,6 +51,8 @@ tessera
 
 The first `tessera` asks three things: where to save exports, whether to check for new versions, and whether to run only when you type `tessera` or always in the background. Then it opens the editor in your browser. Change these choices any time in **Settings** or with `tessera setup`.
 
+Always open the editor with `tessera`. Tessera makes a new private link each time it starts (see [Security model](#security-model)), so a bookmark or an old tab shows a page telling you to run `tessera`. If Tessera is already running, in the background or in another window, `tessera` opens it again.
+
 | | |
 | --- | --- |
 | Update | `brew upgrade tessera` |
@@ -65,7 +67,7 @@ cd Tessera
 ./start.sh
 ```
 
-Opens `http://127.0.0.1:5173`. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg` (`brew install ffmpeg`). Xcode is not required. Exports go to `exports/` and imported media lives in `workspace/`, unless you change the export folder in Settings. Update with `git pull`.
+Opens the editor at `http://127.0.0.1:5173` with this launch's private link. If you close the tab, stop Tessera with Ctrl+C and run `./start.sh` again. The first run creates a Python venv and installs Flask, Pillow, pillow-heif, numpy, and (on macOS) PyObjC Quartz. Needs Python 3 and `ffmpeg` (`brew install ffmpeg`). Xcode is not required. Exports go to `exports/` and imported media lives in `workspace/`, unless you change the export folder in Settings. Update with `git pull`.
 
 ---
 
@@ -334,7 +336,9 @@ sequenceDiagram
     participant B as Browser (app.js)
     participant LS as localStorage
     participant S as server.py
-    U->>B: open http://127.0.0.1:5173
+    U->>B: tessera or ./start.sh opens http://127.0.0.1:5173/?token=…
+    B->>S: GET /?token=…
+    S-->>B: 302 to /, sets the tessera_5173 session cookie
     B->>LS: load saved collage state
     B->>S: GET /api/media
     S-->>B: library (public metadata)
@@ -939,49 +943,66 @@ flowchart TD
 
 ## Security model
 
-The app is a web server on your machine, so any website open in your browser can try to talk to it. Two kinds of attack matter:
+The app is a web server on your machine, so other things on the same Mac can try to talk to it:
 
 - **DNS rebinding:** a hostile site points its own domain at `127.0.0.1`, which would let it read your library and photo previews.
 - **Cross-site requests:** a page silently POSTs uploads or exports to `http://127.0.0.1:5173`.
+- **Other programs and other accounts:** `127.0.0.1` is shared by every process and every user account on the Mac. A program that sends no `Origin` header isn't a browser, so the checks above don't stop it.
+- **Files in the export folder:** if the export folder also receives downloads, a downloaded `.html` or `.svg` served from Tessera's own address could use the API.
 
-Every request goes through `local_only()` in `server.py`:
+**Per-launch secret.** Each time the server starts it gets a new secret: the `tessera` command and the Mac app pass one in `TESSERA_TOKEN`; otherwise (for example with `./start.sh`) the server makes one with `secrets.token_urlsafe(32)`. Every request must carry it, either in an `X-Tessera-Token` header (what the Mac app and `tessera` send) or in a `tessera_<PORT>` cookie. The port is part of the cookie name because browsers share cookies on `127.0.0.1` across ports, so a CLI on 5173 and the app on 5180 can run at once. The server compares secrets with `hmac.compare_digest`.
+
+- **How the browser gets it:** the launcher opens `http://127.0.0.1:<PORT>/?token=<secret>`. The server answers with a 302 to `/` and sets the cookie (`HttpOnly; SameSite=Strict; Path=/`, no expiry, so it ends when the browser quits). The secret leaves the address bar at once, and page scripts can't read the cookie.
+- **Bookmarks and old tabs:** without the secret, a browser page (`GET /`, or any GET that asks for `text/html`) gets a 403 page that says to open Tessera with the `tessera` command (or the Tessera app, or `./start.sh` in a source checkout). It is self-contained and loads nothing. Every other request gets 403 with `{"error": "Open Tessera with the tessera command or the Tessera app."}`.
+- **Opening a server you didn't start:** while it runs, the server keeps its secret in `<library>/server-<PORT>.token` (mode 0600, so only your account can read it; the library folder is created 0700) and deletes it when it stops. That is how a second `tessera`, or `tessera` after `brew services start`, opens the editor. The file holds only the secret.
+- **Is it really my server?** `GET /api/capabilities` includes `proof`, the SHA-256 of `tessera-proof:<secret>`. The Mac app and `tessera` check it before they trust whatever answers on the port, so a program that grabbed the port first can't pose as Tessera.
+
+Every request goes through `local_only()` in `server.py`. The Host and Origin checks come first:
 
 ```mermaid
 flowchart TD
     R["incoming request"] --> H{"Host header is<br/>127.0.0.1:PORT or localhost:PORT?"}
     H -->|no| D1["403<br/>(blocks DNS rebinding reads)"]
     H -->|yes| M{"method GET / HEAD?"}
-    M -->|yes| OK["handle request"]
+    M -->|yes| B
     M -->|no| O{"Origin header present?"}
-    O -->|no| OK2["no Origin: not a browser<br/>cross-site request, continue"]
+    O -->|no| B
     O -->|yes| SO{"Origin host is<br/>127.0.0.1:PORT or localhost:PORT?"}
     SO -->|no, including null| D2["403<br/>(blocks cross-site uploads, exports, deletes)"]
-    SO -->|yes| OK3["same-origin write, continue"]
-    OK2 --> J{"POST /api/export?"}
-    OK3 --> J
+    SO -->|yes| B{"GET /?token= with<br/>this launch's secret?"}
+    B -->|yes| C["302 to /, set the<br/>tessera_PORT session cookie"]
+    B -->|no| T{"X-Tessera-Token header or<br/>tessera_PORT cookie matches?"}
+    T -->|"no, browser page"| D4["403 page: open Tessera<br/>with the tessera command"]
+    T -->|"no, anything else"| D5["403 JSON error"]
+    T -->|yes| J{"POST /api/export?"}
     J -->|"body is not application/json"| D3["415<br/>(text/plain cannot skip the CORS preflight)"]
-    J -->|"JSON / other routes"| OK
+    J -->|"JSON / other routes"| OK["handle request"]
 ```
 
 Other protections:
-- Media files are served only by id from a fixed list of names (`preview.jpg`, `thumb.jpg`, `proxy.mp4`).
-- Exports go through Flask's `send_from_directory`, which rejects path traversal.
+- `/exports/<name>` serves only Tessera's own exports, by bare name (`collage-YYYYMMDD-HHMMSS[-N]` with `.jpg`, `.jpeg`, `.heic`, `.png`, `.tif`, `.tiff`, `.mp4` or `.mov`). Other files, subfolders and symlinks get 404. These responses carry `Content-Security-Policy: sandbox; default-src 'none'`, so even a mislabeled file can't run scripts.
+- Media files are served only by id from a fixed list of names (`preview.jpg`, `thumb.jpg`, `proxy.mp4`), with the same sandbox header.
+- Every response has `X-Content-Type-Options: nosniff`.
+- The export folder can't be an app bundle or another package, and "Show in Finder" refuses one, because `open` would launch it.
 - Uploaded files are stored under generated ids, never under their original names.
 - The UI inserts file names as text, never as HTML.
 
 ## HTTP API
 
+Every request needs this launch's secret, in an `X-Tessera-Token` header or the `tessera_<PORT>` cookie (see [Security model](#security-model)). Without it the answer is 403.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/?token=<secret>` | Sets the `tessera_<PORT>` session cookie and redirects to `/`. A wrong secret gets the 403 page |
 | GET | `/` | Editor page |
-| GET | `/api/capabilities` | `{ appleHdrHeic }`: whether ImageIO HDR HEIC writing is available |
+| GET | `/api/capabilities` | `{ app, version, install, canReveal, appleHdrHeic, proof }`. `appleHdrHeic`: whether ImageIO HDR HEIC writing is available. `proof`: SHA-256 hex of `tessera-proof:<secret>` |
 | GET | `/api/media` | Library list (public metadata) |
 | POST | `/api/media` | Multipart `files` → ingest; returns `{ items, errors }` |
 | DELETE | `/api/media/<id>` | Remove from library and disk |
 | GET | `/m/<id>/preview.jpg` · `thumb.jpg` · `proxy.mp4` | Derived media (immutable cache headers) |
 | POST | `/api/export` | `{ format, collage, longEdge, quality, video }` → `{ id }` |
 | GET | `/api/export/<id>` | Job status: `running` / `done` / `error`, `progress`, `file`, `path`, `hdr`, `headroom` |
-| GET | `/exports/<name>[?dl=1]` | Exported file (download when `dl=1`) |
+| GET | `/exports/<name>[?dl=1]` | Exported file (download when `dl=1`). Only Tessera's own export names (`collage-YYYYMMDD-HHMMSS[-N].<ext>`), sandboxed |
 | GET | `/api/settings` | Export folder, update-check choice, run mode, install type |
 | POST | `/api/settings` | Save `{ exportDir?, autoUpdateCheck?, runMode?, setupDone? }` (JSON only) |
 | POST | `/api/settings/pick-folder` | Show the native Finder folder picker (macOS) → `{ path }` |
@@ -1008,10 +1029,10 @@ Error codes:
 
 | Code | When |
 | --- | --- |
-| 403 | Wrong `Host`, or a write from another origin (see [Security model](#security-model)) |
+| 403 | Wrong `Host`, or a write from another origin. Or no valid secret: an HTML page for browser pages, `{ "error": … }` JSON for everything else (see [Security model](#security-model)) |
 | 415 | `POST /api/export` body isn't JSON |
-| 400 | Unknown export format |
-| 404 | Unknown media id, file name or job id |
+| 400 | Unknown export format, or an export folder that's an app or package |
+| 404 | Unknown media id, file name or job id, or an `/exports/` name that isn't a Tessera export |
 
 ## Project layout
 
@@ -1059,6 +1080,7 @@ Tessera/
 | Bit depth | 16-bit gradient through each filter | see the table in 7.10 |
 | Editor | Playwright + Chrome: start dialog, auto layout, dividers, circle, freeform, undo, all export types | No console errors |
 | Security | curl with a foreign `Host`, a foreign / `null` `Origin`, and a `text/plain` export | 403, 403, 415; local use unaffected |
+| Per-launch secret | curl with no secret, a wrong one, the header, and `/?token=`; a second `tessera` while one runs | 403 (page for `/`, JSON for the API), 403, 200, 302 + `HttpOnly; SameSite=Strict` cookie; it opens the running editor through the 0600 token file |
 | Failure cleanup | Export forced to fail mid-pipeline | No temp folders left in `workspace/cache` |
 | Layer reuse | 4K 16-bit layer for 5 s at 30 fps: input looping vs `loop` filter | System time 3.0 s → 0.1 s; HLG test export 4.2 s → 3.3 s |
 | Missing duration | MP4, WebM, raw `.h264` | 3.00 s, 3.00 s, 3.60 s (raw H.264 has no frame rate, so ffmpeg assumes 25 fps) |
