@@ -66,12 +66,12 @@ else
   echo "$out" | sed 's/^/        /'
   fail "codesign --verify --deep --strict"
 fi
-ident=$(codesign --display --verbose=2 "$APP" 2>&1 | sed -n 's/^Identifier=//p')
+# Captured once: piping codesign into `grep -q` breaks codesign's pipe, which pipefail reports as a failure.
+display=$(codesign --display --verbose=2 "$APP" 2>&1)
+ident=$(sed -n 's/^Identifier=//p' <<< "$display")
 [[ "$ident" == "$BUNDLE_ID" ]] && pass "signed identifier $ident" || fail "signed identifier is '$ident', expected $BUNDLE_ID"
-codesign --display --verbose=2 "$APP" 2>&1 | grep -q '^Signature=adhoc' && pass "ad-hoc signature" \
-  || fail "not an ad-hoc signature"
-codesign --display --verbose=2 "$APP" 2>&1 | grep -q '^Sealed Resources' && pass "resources sealed" \
-  || fail "resources not sealed"
+grep -q '^Signature=adhoc' <<< "$display" && pass "ad-hoc signature" || fail "not an ad-hoc signature"
+grep -q '^Sealed Resources' <<< "$display" && pass "resources sealed" || fail "resources not sealed"
 # sign.sh gives each helper its own identifier (a --deep seal would overwrite them with the app's).
 for h in Helpers/ffmpeg:ffmpeg Helpers/ffprobe:ffprobe "Resources/python/bin/python$PBS_PYTHON_MINOR:python"; do
   f=$C/${h%:*} want=$BUNDLE_ID.${h##*:}
@@ -127,16 +127,18 @@ while IFS= read -r f; do
     version_le "$m" "$MACOS_MIN" || fail "$rel: minos $m > $MACOS_MIN"
     version_le "$m" "$maxmin" || maxmin=$m
   done
-  # LC_LOAD_DYLIB & co.: only the tab-indented lines (not the file name or a universal file's
-  # "(architecture ...)" headers)
+  # Only real load commands. `otool -L` also lists a dylib's own LC_ID_DYLIB (e.g. delocate's
+  # /DLC/... names), which is not something it loads.
   while IFS= read -r dep; do
     case "$dep" in
       /usr/lib/*|/System/Library/*|@rpath/*|@loader_path/*|@executable_path/*) ;;
       *) fail "$rel: loads $dep" ;;
     esac
-  done < <(otool -L "$f" | awk '/^\t/ { print $1 }')
+  done < <(otool -l "$f" | awk '/cmd LC_(LOAD_DYLIB|LOAD_WEAK_DYLIB|REEXPORT_DYLIB|LOAD_UPWARD_DYLIB|LAZY_LOAD_DYLIB)$/ {
+             getline; getline; print $2 }')
+  # build_app.sh strips search paths left by the machines the wheels were built on.
   while IFS= read -r rp; do
-    case "$rp" in @loader_path*|@executable_path*) ;; *) fail "$rel: LC_RPATH $rp" ;; esac
+    case "$rp" in @loader_path*|@executable_path*|/usr/lib/*|/System/Library/*) ;; *) fail "$rel: LC_RPATH $rp" ;; esac
   done < <(otool -l "$f" | awk '/cmd LC_RPATH/ {getline; getline; print $2}')
   codesign --verify --strict "$f" 2>/dev/null || fail "$rel: own signature invalid"
   # -a: read binaries as text (grep skips binary files otherwise, so nothing would ever match).
@@ -445,7 +447,10 @@ PYEOF
     elif out=$(cd "$REPO" && PATH="$H:$PATH" TMPDIR="$WORK/pytest-tmp" "$PYTEST_PYTHON" -m pytest -q -rs \
                  -p no:cacheprovider tests/test_video.py 2>&1); then
       echo "$out" | tail -n 3 | sed 's/^/        /'
-      if echo "$out" | grep -q skipped; then fail "tests/test_video.py skipped tests"; else pass "tests/test_video.py"; fi
+      # The WebM probe test needs a VP9 encoder, which the bundled FFmpeg leaves out on purpose
+      # (Tessera never writes WebM). Any other skip means the bundled ffmpeg is missing something.
+      other_skips=$(grep '^SKIPPED' <<< "$out" | grep -v 'built without libvpx' || true)
+      if [[ -n "$other_skips" ]]; then fail "tests/test_video.py skipped tests: $other_skips"; else pass "tests/test_video.py"; fi
     else
       echo "$out" | tail -n 30 | sed 's/^/        /'
       fail "tests/test_video.py"

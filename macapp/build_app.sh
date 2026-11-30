@@ -259,6 +259,19 @@ while IFS= read -r f; do
 done <<< "$MACHO"
 log "thinned $nthin of $(wc -l <<< "$MACHO" | tr -d ' ') Mach-O files"
 
+# Wheels keep LC_RPATH entries from the machines they were built on (/Users/runner/..., /opt/gfortran/...).
+# They point nowhere here, but an app without the hardened runtime shouldn't search folders that
+# someone could create later, so drop every search path that isn't relative or a system folder.
+nrpath=0
+while IFS= read -r f; do
+  while IFS= read -r rp; do
+    case "$rp" in @loader_path*|@executable_path*|/usr/lib/*|/System/Library/*) continue ;; esac
+    install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || die "couldn't remove LC_RPATH $rp from $f"
+    nrpath=$((nrpath + 1))
+  done < <(otool -l "$f" | awk '/cmd LC_RPATH/ {getline; getline; print $2}')
+done <<< "$MACHO"
+log "removed $nrpath build-machine search paths"
+
 # ------------------------------------------------------------------ bytecode
 # unchecked-hash .pyc files are used as-is (no mtime check), so they stay valid after codesign,
 # copying and a read-only install; the shell also runs Python with -B so nothing is written.
