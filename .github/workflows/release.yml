@@ -1,12 +1,13 @@
 name: Release
 
-# Push a tag like v0.3.0 to publish a release (source tarball, then the Mac app DMGs and the GPL
-# sources) and open one Homebrew tap PR with the formula and the cask.
+# Push a tag like v0.3.0 to make a release and open one Homebrew tap PR with the formula and the cask.
 #
-# The CLI formula and the Mac app ship together: the tap PR (job "tap") waits for the Mac app
-# builds, which take up to about an hour (90 min timeout) when FFmpeg isn't cached. If the Mac app
-# fails, the PR still opens, with the formula only. If the run is cancelled, no PR opens; update
-# the tap by hand (see macapp/README.md, "How releases are produced").
+# The repo has GitHub's immutable releases on: once a release is published, its files are locked and
+# its tag can't be reused. So the release is built as a DRAFT (source tarball, then the Mac app DMGs and
+# the GPL/LGPL sources) and only published when every file is attached. If the Mac app fails, the
+# draft stays unpublished: re-run the failed jobs (gh run rerun <id> --failed) and it publishes then.
+# The tap PR (job "tap") opens after publishing, because its download URLs only work for a published
+# release. The Mac app builds take up to about an hour (90 min timeout) when FFmpeg isn't cached.
 on:
   push:
     tags: ["v*"]
@@ -68,12 +69,12 @@ jobs:
           fi
           printf '\n**Install or update with Homebrew**\n\n```sh\nbrew install adityaseth777/tap/tessera\nbrew upgrade tessera\n```\n' >> notes.md
 
-      - name: Publish the GitHub release
+      - name: Create the release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" "tessera-$VERSION.tar.gz" "tessera-$VERSION.tar.gz.sha256" \
-            --title "Tessera $VERSION" --notes-file notes.md --verify-tag
+            --title "Tessera $VERSION" --notes-file notes.md --verify-tag --draft
 
   # Tessera.app for Apple Silicon and Intel (built, signed ad hoc, verified, packed as DMGs).
   macapp:
@@ -155,11 +156,26 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
           fi
 
-  # One tap PR with the formula and, when the Mac app was released, the cask. It waits for the
-  # Mac app on purpose (one release, one PR); see the note at the top.
-  tap:
+  # Publish only when the tarball, both DMGs and every source tarball are on the draft. Publishing
+  # makes the release (and its files) immutable.
+  publish:
     needs: [release, macapp-release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          names=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for f in "tessera-$VERSION.tar.gz" "Tessera-$VERSION-AppleSilicon.dmg" "Tessera-$VERSION-Intel.dmg"; do
+            grep -qxF "$f" <<< "$names" || { echo "::error::$f is missing from the draft; not publishing."; exit 1; }
+          done
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # One tap PR with the formula and the cask, after the release is public (its URLs work only then).
+  tap:
+    needs: [release, publish]
     runs-on: ubuntu-latest
     # The tap is written with TESSERA_BOT_TOKEN; this repo only needs to be read.
     permissions:
@@ -167,7 +183,7 @@ jobs:
     env:
       VERSION: ${{ needs.release.outputs.version }}
       SHA256: ${{ needs.release.outputs.sha256 }}
-      WITH_CASK: ${{ needs.macapp-release.result == 'success' }}
+      WITH_CASK: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -217,5 +233,5 @@ jobs:
           if [ "$WITH_CASK" = true ]; then
             CHECKS="$CHECKS, and audits and installs the cask on both"
           fi
-          gh pr create --title "$TITLE" \
+          gh pr create --repo AdityaSeth777/homebrew-tap --base main --head "tessera-$VERSION" --title "$TITLE" \
             --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). $CHECKS; when every check passes, the bottles are published and this PR merges itself."

@@ -1207,9 +1207,10 @@ Tessera/
 Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`:
 
 1. Runs the tests and checks that the tag matches `collage/__init__.py`.
-2. Creates the GitHub release with the source tarball and the notes from CHANGELOG.md.
+2. Creates the GitHub release as a draft with the source tarball and the notes from CHANGELOG.md.
 3. Builds both Mac apps (`macapp.yml`, on `macos-15` for Apple Silicon and `macos-15-intel` for Intel) and attaches the two DMGs, plus the GPL/LGPL source code the app needs to ship: FFmpeg, x264, x265, dav1d, and the libheif, libde265 and x265 inside pillow-heif.
-4. Opens **one** pull request in the Homebrew tap with `Formula/tessera.rb` and `Casks/tessera-app.rb`. It waits for both Mac builds, which can take up to about an hour when FFmpeg isn't cached.
+4. Publishes the release once every file is attached. Releases are immutable after that (files and tag are locked).
+5. Opens **one** pull request in the Homebrew tap with `Formula/tessera.rb` and `Casks/tessera-app.rb`. It waits for both Mac builds, which can take up to about an hour when FFmpeg isn't cached.
 
 In the tap, CI builds formula bottles on `macos-15` and `macos-15-intel` and checks the cask. The pull request merges itself when CI passes. The formula installs prebuilt PyPI wheels into its own virtualenv (no compiler needed) and depends on `python@3.14` and `ffmpeg`. Details are in [macapp/README.md](macapp/README.md#how-releases-are-produced).
 
