@@ -1,0 +1,13 @@
+Where the vendored license texts in this folder come from (copied verbatim):
+
+GPL-2.0.txt, GPL-3.0.txt, LGPL-2.1.txt, LGPL-3.0.txt
+    COPYING.GPLv2, COPYING.GPLv3, COPYING.LGPLv2.1, COPYING.LGPLv3 from ffmpeg-9.1.tar.xz
+    (sha256 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433, see macapp/ffmpeg/versions.env).
+    Needed for libheif and libde265 (LGPL-3.0, inside pillow-heif) and FFmpeg's LGPL code base.
+
+CPython-3.14-license.rst
+    Doc/license.rst from https://github.com/python/cpython at tag v3.14.10. It carries the full
+    texts for the third-party code built into CPython (OpenSSL, expat, libffi, zlib, libmpdec, ...).
+    Refresh it when macapp/python.env moves to a new CPython minor version.
+
+macapp/licenses/collect.py copies these into Tessera.app/Contents/Resources/licenses/.

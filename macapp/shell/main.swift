@@ -690,12 +690,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc func showAbout(_ sender: Any?) {
-        let credits = NSMutableAttributedString(
-            string: "A local-first photo and video collage editor.\n\n"
-                + "Video is encoded with FFmpeg (ffmpeg.org), included under the GNU General Public License "
-                + "version 2 or later and built with x264, x265 and dav1d. "
-                + "See Help → Third-party Licenses for every license and where to get the source.",
-            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor])
+        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
+        let credits = NSMutableAttributedString()
+        func text(_ s: String) { credits.append(NSAttributedString(string: s, attributes: body)) }
+        func link(_ s: String, _ url: String) {
+            var attrs = body
+            attrs[.link] = URL(string: url)!
+            credits.append(NSAttributedString(string: s, attributes: attrs))
+        }
+        text("Made by ")
+        link("Aditya Seth", "https://adityaseth.in")
+        text("\n")
+        link("Tessera on GitHub", gitHubURL.absoluteString)
+        text("  ·  ")
+        link("@AdityaSeth777", "https://github.com/AdityaSeth777")
+        text("\n\nVideo is encoded with FFmpeg (ffmpeg.org), included under the GNU General Public License "
+            + "version 2 or later and built with x264, x265 and dav1d. "
+            + "See Help → Third-party Licenses for every license and where to get the source.")
         let center = NSMutableParagraphStyle()
         center.alignment = .center
         credits.addAttribute(.paragraphStyle, value: center, range: NSRange(location: 0, length: credits.length))
@@ -766,7 +777,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 getCloseBehavior: function () { return call('getCloseBehavior'); },
                 setCloseBehavior: function (value) { return call('setCloseBehavior', { value: String(value) }); },
                 welcomeNeeded: function () { return call('welcomeNeeded'); },
-                markWelcomeDone: function () { return call('markWelcomeDone').then(function () {}); }
+                markWelcomeDone: function () { return call('markWelcomeDone').then(function () {}); },
+                copyText: function (text) { return call('copyText', { text: String(text) }); }
               };
               Object.defineProperty(window, 'tesseraNative', { value: Object.freeze(api), writable: false, configurable: false });
             })();
@@ -821,6 +833,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         case "markWelcomeDone":
             prefs.welcomeDone = true
             replyHandler(NSNull(), nil)
+        case "copyText":
+            // navigator.clipboard isn't dependable in WKWebView; the editor's Copy buttons go through here.
+            guard let text = args["text"] as? String, !text.isEmpty, text.count <= 10_000 else {
+                replyHandler(false, nil)
+                return
+            }
+            NSPasteboard.general.clearContents()
+            replyHandler(NSPasteboard.general.setString(text, forType: .string), nil)
         default:
             replyHandler(nil, "Unknown command")
         }

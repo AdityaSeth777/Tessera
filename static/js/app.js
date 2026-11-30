@@ -1158,7 +1158,14 @@ function upgradeParts(hint) {
 
 function copyButton(text) {
   return h('button', { class: 'small', onclick: async (e) => {
-    try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { toast('Copy failed. Select the text instead.', true); }
+    try {
+      if (inApp() && window.tesseraNative.copyText) {
+        if (!(await window.tesseraNative.copyText(text))) throw new Error('copy failed');
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      e.target.textContent = 'Copied';
+    } catch { toast('Copy failed. Select the text instead.', true); }
   } }, 'Copy');
 }
 

@@ -1,0 +1,137 @@
+name: Mac app
+
+# Builds, signs (ad hoc), verifies and packs Tessera.app for Apple Silicon and Intel.
+# Called by release.yml with the release version; also runs on changes to macapp/ so the app
+# build never rots between releases. See macapp/README.md.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "App version, e.g. 0.3.0 (must equal collage/__init__.py)"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - "macapp/**"
+      - ".github/workflows/macapp.yml"
+  push:
+    # Branches only: path filters don't apply to tag pushes, and release.yml builds tags itself.
+    branches: ["**"]
+    paths:
+      - "macapp/**"
+      - ".github/workflows/macapp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macapp-${{ github.workflow_ref }}-${{ github.ref }}-${{ inputs.version || 'ci' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Tessera.app (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            label: AppleSilicon
+          - arch: x86_64
+            runner: macos-15-intel
+            label: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      ARCH: ${{ matrix.arch }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Only for build tools (cmake/meson venv for FFmpeg, dmgbuild venv) and tests/test_video.py.
+      # Nothing from this Python goes into the app; the app ships python-build-standalone.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Work out the version
+        run: |
+          APP=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' collage/__init__.py)
+          VERSION=${INPUT_VERSION:-$APP}
+          VERSION=${VERSION#v}
+          if [ "$VERSION" != "$APP" ]; then
+            echo "::error::Version $VERSION doesn't match collage/__init__.py ($APP)."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building Tessera $VERSION for $ARCH on $(sw_vers -productVersion), Xcode $(xcodebuild -version | head -1)"
+
+      - name: Restore FFmpeg from cache
+        id: ffmpeg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ffmpeg-${{ matrix.arch }}
+          key: ffmpeg-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('macapp/ffmpeg/versions.env', 'macapp/ffmpeg/build.sh') }}
+
+      - name: Build FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: macapp/ffmpeg/build.sh "$ARCH" "$RUNNER_TEMP/ffmpeg-prefix" "build/ffmpeg-$ARCH"
+
+      - name: Check FFmpeg
+        run: macapp/ffmpeg/check.sh "build/ffmpeg-$ARCH" "$ARCH"
+
+      - name: Build Tessera.app
+        run: |
+          FFMPEG_DIR="build/ffmpeg-$ARCH" FFMPEG_SKIP_CHECK=1 \
+            macapp/build_app.sh "$ARCH" "$VERSION" build/out
+
+      - name: Sign (ad hoc)
+        run: macapp/sign.sh build/out/Tessera.app
+
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Verify
+        run: |
+          PYTEST_PYTHON=python VERIFY_WORK="$RUNNER_TEMP/verify" \
+            macapp/verify.sh build/out/Tessera.app "$ARCH"
+
+      - name: Build the disk image
+        run: PYTHON=python macapp/dmg/build_dmg.sh build/out/Tessera.app "$ARCH" "$VERSION" build/dist
+
+      - name: Mount the disk image and check it
+        run: |
+          DMG="build/dist/Tessera-$VERSION-${{ matrix.label }}.dmg"
+          (cd build/dist && shasum -a 256 -c "Tessera-$VERSION-${{ matrix.label }}.dmg.sha256")
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          trap 'hdiutil detach "$MNT" -quiet || hdiutil detach "$MNT" -force' EXIT
+          ls -la "$MNT"
+          test -d "$MNT/Tessera.app"
+          test "$(readlink "$MNT/Applications")" = /Applications
+          codesign --verify --deep --strict "$MNT/Tessera.app"
+          diff -rq build/out/Tessera.app "$MNT/Tessera.app"
+
+      - name: Upload the disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tessera-dmg-${{ matrix.arch }}
+          path: |
+            build/dist/*.dmg
+            build/dist/*.dmg.sha256
+            build/out/*.buildinfo.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ffmpeg-prefix/logs/
+            ${{ runner.temp }}/verify/smoke/
+          if-no-files-found: ignore
+          retention-days: 7
