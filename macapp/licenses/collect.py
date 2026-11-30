@@ -178,6 +178,7 @@ def main() -> int:
     ap.add_argument("--ffmpeg-licenses", type=Path, required=True)
     ap.add_argument("--repo", type=Path, required=True)
     ap.add_argument("--version", required=True)
+    ap.add_argument("--copyright-years", required=True, help="same text as the About window, e.g. 2026 or 2026–2027")
     ap.add_argument("--python-version", required=True)
     ap.add_argument("--pbs-tag", required=True)
     ap.add_argument("--bundled-sources", type=Path, default=HERE / "bundled-sources.env")
@@ -302,8 +303,11 @@ def main() -> int:
         f"Third-party software in Tessera {a.version} for Mac",
         "=" * 60,
         "",
-        "Tessera is MIT licensed. The app also contains the components below, each under its own",
-        "license. The folder next to each entry holds the full license text.",
+        f"Tessera © {a.copyright_years} Aditya Seth, MIT License (Tessera/LICENSE.txt).",
+        "https://adityaseth.in · https://github.com/AdityaSeth777/Tessera",
+        "",
+        "The app also contains the components below, each under its own license. The folder next",
+        "to each entry holds the full license text.",
         "",
         "ffmpeg and ffprobe (Contents/Helpers) are separate programs licensed under the GNU GPL,",
         "version 2 or later. The pillow-heif wheel contains x265 (GPL-2.0) and libheif and libde265",

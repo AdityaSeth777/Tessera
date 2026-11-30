@@ -157,7 +157,8 @@ find "$R/app" \( -name __pycache__ -o -name .DS_Store -o -name '*.pyc' \) -prune
 # ------------------------------------------------------------------ licences (before pruning)
 log "collecting licences"
 "$PY" -I -B "$HERE/licenses/collect.py" --resources "$R" --ffmpeg-licenses "$FF/licenses" --repo "$REPO" \
-  --version "$VERSION" --python-version "$PBS_PYTHON_VERSION" --pbs-tag "$PBS_TAG"
+  --version "$VERSION" --python-version "$PBS_PYTHON_VERSION" --pbs-tag "$PBS_TAG" \
+  --copyright-years "$COPYRIGHT_YEARS"
 
 # ------------------------------------------------------------------ icon (from assets/logo.svg)
 log "making Tessera.icns"
