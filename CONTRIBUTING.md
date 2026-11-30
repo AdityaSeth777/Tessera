@@ -82,8 +82,17 @@ Only tagged releases reach users. Everything on `main` in between is unreleased.
    ```sh
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
-4. The **Release** workflow runs the tests, checks the tag matches `__version__`, publishes the GitHub release with the tarball and the CHANGELOG notes, and opens a PR in [homebrew-tap](https://github.com/AdityaSeth777/homebrew-tap) with the new URL and checksum.
-5. In that tap PR, wait for the bottle builds to pass, then add the `pr-pull` label. That publishes the bottles and merges the formula. Users get it with `brew upgrade tessera`.
+4. The **Release** workflow runs the tests, checks the tag matches `__version__`, publishes the GitHub release with the tarball and the CHANGELOG notes, regenerates the formula with `packaging/homebrew/generate_formula.py`, and opens a PR in [homebrew-tap](https://github.com/AdityaSeth777/homebrew-tap).
+5. Nothing else to do. The tap's CI tests the formula and builds bottles on Apple Silicon and Intel; when every build passes, it publishes the bottles and merges the PR. Users get the update with `brew upgrade tessera` a few minutes after you tag.
+
+If you change Python dependencies in `requirements.txt`, refresh the pins the formula uses:
+
+```sh
+uv pip compile requirements.txt --python-version 3.14 --python-platform aarch64-apple-darwin \
+  --no-header --no-annotate -o packaging/homebrew/requirements.lock
+```
+
+The formula installs prebuilt wheels for those pins into its own virtualenv, so `brew install` never compiles anything or touches other Python installs.
 
 Download counts, stars and traffic are recorded daily on the `stats` branch.
 

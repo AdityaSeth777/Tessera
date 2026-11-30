@@ -72,13 +72,14 @@ jobs:
           fi
           URL="https://github.com/AdityaSeth777/Tessera/releases/download/$GITHUB_REF_NAME/tessera-$VERSION.tar.gz"
           gh repo clone AdityaSeth777/homebrew-tap tap -- --depth 1
+          # The whole formula is regenerated (new URL, checksum and wheel pins, no stale bottle block).
+          python3 packaging/homebrew/generate_formula.py --version "$VERSION" --url "$URL" --sha256 "$SHA256" \
+            --out tap/Formula/tessera.rb
           cd tap
           git checkout -b "tessera-$VERSION"
-          sed -i '' -E "s|^  url \".*\"|  url \"$URL\"|; s|^  sha256 \"[0-9a-f]{64}\"|  sha256 \"$SHA256\"|" Formula/tessera.rb
-          # Old bottles belong to the previous version; the tap's CI builds new ones for this PR.
-          perl -0pi -e 's/\n  bottle do\n.*?\n  end\n//s' Formula/tessera.rb
+          git add Formula/tessera.rb
           git -c user.name="tessera-bot" -c user.email="tessera-bot@users.noreply.github.com" \
-            commit -am "tessera $VERSION"
+            commit -m "tessera $VERSION"
           git push origin "tessera-$VERSION"
           gh pr create --title "tessera $VERSION" \
-            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). Once the bottle builds pass, add the \`pr-pull\` label to publish."
+            --body "Automated update for the [Tessera $VERSION release](https://github.com/AdityaSeth777/Tessera/releases/tag/$GITHUB_REF_NAME). CI tests the formula and builds bottles on Apple Silicon and Intel; when every build passes, the bottles are published and this PR merges itself."
