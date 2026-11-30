@@ -99,7 +99,7 @@ brew install adityaseth777/tap/tessera
 tessera
 ```
 
-Homebrew installs ready-made packages, so nothing is compiled on your Mac.
+On Apple Silicon, Homebrew installs ready-made packages, so nothing is compiled on your Mac. On Intel Macs, Homebrew no longer provides ready-made packages for Tessera's dependencies (FFmpeg and Python), so it builds them from source, which can take a long time. The Mac app is the easier choice on Intel.
 
 The first `tessera` asks three things: where to save exports, whether to check for new versions, and whether to run only when you type `tessera` or always in the background. Then it opens the editor in your browser. Change these choices any time in **Settings** or with `tessera setup`.
 
@@ -1207,11 +1207,12 @@ Tessera/
 Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`:
 
 1. Runs the tests and checks that the tag matches `collage/__init__.py`.
-2. Creates the GitHub release with the source tarball and the notes from CHANGELOG.md.
+2. Creates the GitHub release as a draft with the source tarball and the notes from CHANGELOG.md.
 3. Builds both Mac apps (`macapp.yml`, on `macos-15` for Apple Silicon and `macos-15-intel` for Intel) and attaches the two DMGs, plus the GPL/LGPL source code the app needs to ship: FFmpeg, x264, x265, dav1d, and the libheif, libde265 and x265 inside pillow-heif.
-4. Opens **one** pull request in the Homebrew tap with `Formula/tessera.rb` and `Casks/tessera-app.rb`. It waits for both Mac builds, which can take up to about an hour when FFmpeg isn't cached.
+4. Publishes the release once every file is attached. Releases are immutable after that (files and tag are locked).
+5. Opens **one** pull request in the Homebrew tap with `Formula/tessera.rb` and `Casks/tessera-app.rb`. It waits for both Mac builds, which can take up to about an hour when FFmpeg isn't cached.
 
-In the tap, CI builds formula bottles on `macos-15` and `macos-15-intel` and checks the cask. The pull request merges itself when CI passes. The formula installs prebuilt PyPI wheels into its own virtualenv (no compiler needed) and depends on `python@3.14` and `ffmpeg`. Details are in [macapp/README.md](macapp/README.md#how-releases-are-produced).
+In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the Apple Silicon bottle (Homebrew has no Intel bottles for `ffmpeg` and `python@3.14` any more, so the Intel bottle is skipped), and audits and installs the cask on both. The pull request merges itself when CI passes. The formula installs prebuilt PyPI wheels into its own virtualenv (no compiler needed) and depends on `python@3.14` and `ffmpeg`. Details are in [macapp/README.md](macapp/README.md#how-releases-are-produced).
 
 ## How it was verified
 
@@ -1244,6 +1245,7 @@ In the tap, CI builds formula bottles on `macos-15` and `macos-15-intel` and che
 
 ## Known limits
 
+- Homebrew on Intel Macs: Homebrew moved Intel to its lowest support tier in 2026 and no longer ships Intel bottles for FFmpeg and Python, so `brew install adityaseth777/tap/tessera` builds them from source there. Use the Mac app on Intel.
 - HEIC gain maps were tested with Apple-format files made by macOS ImageIO, since there were no iPhone photos on the test machine. The maker-note fallback (for older iPhone files) has only been tested with synthetic data.
 - BT.2446 Method A puts HDR reference white at about 67% SDR signal, slightly darker than Apple's own SDR rendering of the same clip. That is how the standard behaves.
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).

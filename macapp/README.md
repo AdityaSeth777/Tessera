@@ -202,19 +202,24 @@ app ship together, in one release and one tap PR:
    their pins: FFmpeg, x264, x265 and dav1d (`ffmpeg/versions.env`), and libheif, libde265 and
    the pillow-heif source (`licenses/bundled-sources.env`; pillow-heif's x265 is the same
    tarball as FFmpeg's, attached once). It appends a "Tessera for Mac" section to the release
-   notes.
-4. **tap** opens **one** PR in `AdityaSeth777/homebrew-tap` with `Formula/tessera.rb` and
-   `Casks/tessera-app.rb`. It needs the `TESSERA_BOT_TOKEN` secret.
+   notes. All of this goes onto the **draft** release that the release job created.
+4. **publish** checks that the tarball and both DMGs are on the draft, then publishes it. The
+   repository has GitHub's immutable releases on, so a published release's files are locked and
+   its tag can't be reused: nothing may be attached after this step.
+5. **tap** opens **one** PR in `AdityaSeth777/homebrew-tap` with `Formula/tessera.rb` and
+   `Casks/tessera-app.rb`, after publishing (the download URLs only work for a published
+   release). It needs the `TESSERA_BOT_TOKEN` secret.
 
 **The formula PR waits for the Mac app.** Before the app existed, the formula PR opened right
 after the release job. Now `tap` runs after `macapp-release`, so the CLI update reaches the tap
 only when both Mac builds are done: up to about an hour (90 minute job
 timeout) when FFmpeg isn't cached. This is deliberate (one release, one PR). If the Mac app
-fails, the PR still opens with the formula only and the job shows a warning. If you cancel the
-run (for example to stop a stuck Mac build), no PR opens: re-run the failed jobs, or update the
-tap by hand with `packaging/homebrew/generate_formula.py` and `cask/generate_cask.py`.
+fails, the release stays an unpublished draft and no PR opens: fix the cause and re-run the failed
+jobs (`gh run rerun <run-id> --failed`); the draft then publishes and the PR opens. If a run is
+cancelled, do the same, or publish and update the tap by hand with
+`packaging/homebrew/generate_formula.py` and `cask/generate_cask.py`.
 
-In the tap, CI tests the formula and builds bottles, and a cask job audits the cask
+In the tap, CI tests the formula and builds the Apple Silicon bottle (test-bot skips Intel while homebrew/core has no Intel bottles for `ffmpeg` and `python@3.14`), and a cask job audits the cask
 (`brew audit --cask --strict --online`) and installs it on Apple Silicon and Intel. The PR
 publishes the bottles and merges itself only when all of them pass.
 

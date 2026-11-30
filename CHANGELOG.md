@@ -4,6 +4,21 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+The first release with **Tessera for Mac**. Everything from 0.2.0 is included; see the [0.2.0 notes](https://github.com/AdityaSeth777/Tessera/releases/tag/v0.2.0) for the full list (Homebrew install, setup and Settings, the per-launch secret, and more).
+
+### Added
+- **Tessera for Mac** downloads: `Tessera-1.0.0-AppleSilicon.dmg` for Macs with Apple chips and `Tessera-1.0.0-Intel.dmg` for Intel Macs (macOS 13 Ventura or later). Or install it with Homebrew: `brew install --cask adityaseth777/tap/tessera-app`. Python and FFmpeg are inside the app; nothing else to install.
+  - Not sure which one you need? Open the Apple menu > **About This Mac**. If it says **Chip: Apple M…**, take AppleSilicon. If it says **Processor: Intel**, take Intel.
+  - The app isn't notarized by Apple. The first time you open it, macOS blocks it: click **Done** (not Move to Trash), then open **System Settings > Privacy & Security** and click **Open Anyway** next to Tessera.
+  - The app and the `tessera` command share one photo library. If you use both, keep both up to date (`brew upgrade tessera`).
+- The source code of the GPL and LGPL parts inside the app (FFmpeg, x264, x265, dav1d, libheif, libde265, and the pillow-heif source) is attached to this release.
+
+### Fixed
+- Releases are now built as drafts and published only when every file is attached. 0.2.0 was published before its Mac app downloads could be added, and GitHub's immutable releases don't allow adding them afterwards, so 0.2.0 has no DMGs.
+- The release workflow now opens the Homebrew tap pull request by itself.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
