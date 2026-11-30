@@ -320,7 +320,7 @@ flowchart LR
 - **Stop.** The shell holds the child's stdin open. When the shell goes away for any reason (quit, crash, force quit), `launch.py` sees end-of-file and stops the server and any running ffmpeg exports.
 - **Native bridge.** The shell injects `window.tesseraNative` into its own page only. The editor uses it for Show in Finder, Open, the folder picker, Open at login, close behavior and Copy. Browsers never take these paths.
 - **Read-only bundle.** Nothing is written inside the app at runtime, so its signature stays valid. Data goes to `~/Library/Application Support/Tessera` and the log to `~/Library/Logs/Tessera/server.log`.
-- **Size.** The app is about 172 MB installed; the Apple Silicon disk image is about 47 MB.
+- **Size.** About 170 MB installed and a 47 MB download on Apple Silicon; about 220 MB installed and a 56 MB download on Intel.
 
 Build steps, the bridge API, release jobs and the manual test checklist are in [macapp/README.md](macapp/README.md).
 
@@ -1239,7 +1239,7 @@ In the tap, CI builds formula bottles on `macos-15` and `macos-15-intel` and che
 | Area | Check | Result |
 | --- | --- | --- |
 | Built app | `macapp/verify.sh`, 52 checks: signatures, a single architecture, minos ≤ 13.0, no Homebrew paths, nothing loaded from outside the bundle and the system, a smoke test on a read-only copy with real still and video exports, the token protocol, clean shutdown | All pass |
-| Both architectures | CI builds, verifies and mounts the Apple Silicon and Intel apps (`macapp.yml`) on every change that goes into the app | Both build and pass `verify.sh` |
+| Both architectures | CI builds, verifies and mounts the Apple Silicon and Intel apps (`macapp.yml`) on every change that goes into the app | Both build, pass all `verify.sh` checks and the disk image check (Apple Silicon: 170 MB app, 47 MB DMG; Intel: 220 MB app, 56 MB DMG) |
 | Gatekeeper | By hand on macOS 27.2.1 (Apple Silicon) with a quarantined DMG | The normal "can't check it" prompt (not "damaged"), **Open Anyway** worked, the app ran from /Applications |
 
 ## Known limits
