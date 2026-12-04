@@ -3,3 +3,4 @@ pillow>=11
 pillow-heif>=1.0
 numpy>=2.0
 pyobjc-framework-Quartz>=10; sys_platform == "darwin"
+pyobjc-framework-Vision>=10; sys_platform == "darwin"

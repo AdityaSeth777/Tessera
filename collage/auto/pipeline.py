@@ -1,0 +1,206 @@
+"""Folder in, carousel out.
+
+Each run keeps its own photo library, under the Tessera data folder, so the library you curated
+by hand never fills up with everything in a scan. The library is kept after the run rather than
+thrown away: it is what lets you open a finished slide in the editor and change it.
+"""
+
+import re
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .. import media, render
+from . import MAX_SLIDES, analyse, build, group
+from .plan import plan_slides
+from .shape import fill_fraction
+
+
+@dataclass
+class Options:
+    folder: Path
+    out: Path
+    shape: float | None = 0.75     # None searches for the shape that suits the set
+    one_post: bool = True
+    tight: float = 0.55
+    window_hours: float = 24.0
+    weights: tuple = (0.45, 0.35, 0.20)
+    reach: float = group.REACH
+    limit: int | None = None
+    keep_junk: bool = False
+    keep_duplicates: bool = False
+    fill: bool = True
+    video_width: int = 1080
+    rescan: bool = False
+
+
+@dataclass
+class Result:
+    slides: list = field(default_factory=list)
+    plans: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)
+    twins: list = field(default_factory=list)
+    broken: list = field(default_factory=list)
+    rendered: list = field(default_factory=list)
+    shape: float = 0.75
+    library: Path | None = None
+    seconds: float = 0.0
+
+
+def library_for(folder: Path) -> Path:
+    """A library per source folder, beside Tessera's own, not inside your pictures."""
+    slug = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-") or "folder"
+    return media.WORKSPACE / "auto" / slug
+
+
+class _Library:
+    """Point the media and render modules at one library for the duration of a run."""
+
+    FIELDS = (("WORKSPACE", lambda h: h), ("MEDIA_DIR", lambda h: h / "media"),
+              ("CACHE_DIR", lambda h: h / "cache"), ("INDEX", lambda h: h / "media" / "index.json"))
+
+    def __init__(self, home: Path):
+        self.home = home
+        self.saved = {}
+
+    def __enter__(self):
+        for name, make in self.FIELDS:
+            self.saved[name] = getattr(media, name)
+            setattr(media, name, make(self.home))
+        self.saved["EXPORT_DIR"] = render.EXPORT_DIR
+        (self.home / "cache").mkdir(parents=True, exist_ok=True)
+        return self
+
+    def __exit__(self, *exc):
+        for name, _ in self.FIELDS:
+            setattr(media, name, self.saved[name])
+        render.EXPORT_DIR = self.saved["EXPORT_DIR"]
+        return False
+
+
+def scan(opts: Options, progress=None) -> Result:
+    """Read the folder and work out the slides. Renders nothing."""
+    analyse.require()
+    say = progress or (lambda **_: None)
+    started = time.time()
+    res = Result(library=library_for(opts.folder))
+
+    found = analyse.find_media(opts.folder, opts.limit)
+    say(stage="scan", total=len(found))
+    if not found:
+        return res
+
+    cache_path = res.library / "analysis.json"
+    cached = {} if opts.rescan else analyse.load_cache(cache_path)
+    fresh, items = {}, []
+    tmp = Path(tempfile.mkdtemp(prefix="tessera-auto-"))
+    try:
+        for n, f in enumerate(found, 1):
+            key = analyse.cache_key(f["path"])
+            if key in cached:
+                it = {**analyse.decode(cached[key]), **f}
+                fresh[key] = cached[key]
+            else:
+                try:
+                    it = analyse.read_one(f, tmp)
+                except Exception as e:
+                    res.skipped.append((f["name"], str(e).splitlines()[0][:80]))
+                    say(stage="read", n=n, name=f["name"], status="skipped")
+                    continue
+                fresh[key] = analyse.encode(it)
+            junk, why = (False, "") if opts.keep_junk else analyse.is_junk(it)
+            say(stage="read", n=n, name=f["name"], kind=it["kind"],
+                aesthetics=round(it["aesthetics"], 2), status="skipped" if junk else "ok", why=why)
+            if junk:
+                res.skipped.append((f["name"], why))
+                continue
+            items.append(it)
+        analyse.save_cache(cache_path, fresh)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    if not items:
+        return res
+    if not opts.keep_duplicates:
+        items, res.twins = group.drop_duplicates(items)
+
+    say(stage="group", total=len(items))
+    if opts.one_post:
+        res.slides, _tight, _cost = group.fit_one_post(
+            items, opts.tight, opts.window_hours, opts.weights, MAX_SLIDES, opts.shape, opts.reach)
+    else:
+        res.slides = group.group_media(items, opts.tight, opts.window_hours, opts.weights,
+                                       opts.shape, 1.2, opts.reach)
+
+    lead = max(res.slides, key=lambda s: s["aesthetics"])
+    res.slides = [lead] + sorted((s for s in res.slides if s is not lead),
+                                 key=lambda s: s["taken_at"])
+    for n, m in enumerate(m for s in res.slides for m in s["members"]):
+        m["pid"] = f"m{n}"
+
+    say(stage="plan", total=len(res.slides))
+    res.plans = plan_slides(res.slides, opts.shape)
+    res.shape = res.plans[0]["aspect"][0] if res.plans else (opts.shape or 0.75)
+    res.seconds = time.time() - started
+    return res
+
+
+def finish(res: Result, opts: Options, progress=None) -> Result:
+    """Fill, import and render the slides that `scan` worked out."""
+    say = progress or (lambda **_: None)
+    out_dir = opts.out.expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    scratch = Path(tempfile.mkdtemp(prefix="tessera-auto-"))
+    try:
+        with _Library(res.library):
+            say(stage="import", total=sum(len(s["members"]) for s in res.slides))
+            res.broken = build.import_slides(
+                res.slides, res.plans, scratch, opts.video_width, opts.fill,
+                on_file=lambda m, meta, err: say(stage="import", name=m["path"].name,
+                                                 filled=bool(meta and m.get("filled")), why=err))
+            keep = [(s, p) for s, p in zip(res.slides, res.plans) if s["members"]]
+            res.slides, res.plans = [s for s, _ in keep], [p for _, p in keep]
+
+            build.clear_old_slides(out_dir)
+            say(stage="render", total=len(res.slides))
+            for i, (slide, plan) in enumerate(zip(res.slides, res.plans), 1):
+                info = build.render_slide(slide, plan, out_dir, i, res.library / "cache",
+                                          opts.video_width)
+                info["fill"] = fill_fraction([m["aspect"] for m in slide["members"]], res.shape)
+                info["index"] = i
+                res.rendered.append(info)
+                say(stage="render", n=i, total=len(res.slides), file=info["file"].name,
+                    long_edge=info["long_edge"], hdr=info["hdr"])
+            save_plans(res, out_dir)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return res
+
+
+def save_plans(res: Result, out_dir: Path) -> Path:
+    """Write what each slide is made of, so it can be reopened and changed later."""
+    import json
+    doc = {
+        "version": 1,
+        "library": str(res.library),
+        "shape": res.shape,
+        "slides": [{
+            "index": i,
+            "kind": s["kind"],
+            "about": group.describe(s),
+            "fill": round(fill_fraction([m["aspect"] for m in s["members"]], res.shape), 4),
+            "members": [{"id": m.get("id"), "name": m["path"].name, "aspect": m["aspect"]}
+                        for m in s["members"]],
+            "payload": build.payload_for(p),
+        } for i, (s, p) in enumerate(zip(res.slides, res.plans), 1)],
+    }
+    path = out_dir / "slides.json"
+    path.write_text(json.dumps(doc, indent=1))
+    return path
+
+
+def run(opts: Options, progress=None) -> Result:
+    return finish(scan(opts, progress), opts, progress)
