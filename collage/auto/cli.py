@@ -22,7 +22,10 @@ cropped. The folder is only read: files are copied, never moved, and nothing in 
 
 def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     p.add_argument("folder", type=Path, help="the folder to sort")
-    p.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"where to write (default {DEFAULT_OUT})")
+    # A post per folder, because writing the slides clears the ones already in the folder: a flat
+    # default would mean a second folder quietly replacing the first folder's post.
+    p.add_argument("--out", type=Path, default=None,
+                   help=f"where to write (default {DEFAULT_OUT}/<folder name>)")
     p.add_argument("--plan", action="store_true", help="show the slides and render nothing")
     p.add_argument("--limit", type=int, help="only look at the first N files")
     p.add_argument("--tight", type=float, default=0.55,
@@ -52,9 +55,10 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 
 def _options(a) -> Options:
+    folder = a.folder.expanduser().resolve()
     return Options(
-        folder=a.folder.expanduser().resolve(),
-        out=a.out.expanduser(),
+        folder=folder,
+        out=a.out.expanduser() if a.out else DEFAULT_OUT.expanduser() / folder.name,
         shape=None if str(a.shape).lower() == "auto" else float(a.shape),
         one_post=not a.several_posts,
         tight=a.tight,

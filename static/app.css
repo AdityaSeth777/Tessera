@@ -198,3 +198,32 @@ input[type=range] { accent-color: var(--accent); }
 .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 2000; }
 .toast { background: #2b2b33; border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .toast.err { border-color: #e5484d; }
+
+/* ---------------------------------------------------------------- auto posts */
+.modal.auto { width: min(1020px, 100%); }
+.auto-body .row { margin-top: 10px; }
+.auto-body input.wide { flex: 1; min-width: 0; }
+.auto-body h3 { margin: 18px 0 4px; }
+.auto-advanced { margin-top: 14px; color: var(--muted); font-size: 12px; }
+.auto-advanced summary { cursor: pointer; }
+.auto-advanced ul { margin: 8px 0 0; padding-left: 18px; max-height: 180px; overflow: auto; }
+.auto-status { margin-top: 6px; }
+
+.auto-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+
+.auto-strip { display: grid; gap: 14px; margin: 14px 0; padding: 2px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.auto-slide { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.auto-slide .auto-about { display: flex; flex-direction: column; line-height: 1.3; }
+.auto-slide .auto-about .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auto-slide .row { margin-top: auto; }
+.auto-slide .grow { flex: 1; }
+.auto-num { position: absolute; top: 6px; left: 6px; z-index: 2; min-width: 20px; height: 20px;
+  padding: 0 5px; border-radius: 10px; background: rgba(0,0,0,.65); color: #fff;
+  font-size: 11px; display: grid; place-items: center; }
+.auto-slide.edited .auto-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
+.auto-thumb { position: relative; width: 100%; border-radius: 8px; overflow: hidden; }
+.auto-thumb img { position: absolute; }
+.auto-out { font-weight: 400; }
+.auto-out code { font-size: 11px; color: var(--muted); margin-left: 4px; }

@@ -99,6 +99,9 @@ def plan_slides(slides, target: float | None) -> list[dict]:
         W, H, items = _lay_out(pick["tree"], shape)
         plans.append({
             "aspect": [shape, 1],
+            # Kept so the slide can be reopened in the editor, which works on the tree rather
+            # than on the flat rectangles the renderer wants.
+            "tree": pick["tree"],
             "natural": round(pick["natural"], 4),
             # Fill appears wherever the canvas shape differs from what the photos wanted.
             "matted": abs(pick["natural"] / shape - 1) > 0.02,

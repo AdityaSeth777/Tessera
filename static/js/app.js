@@ -42,8 +42,12 @@ function loadState() {
   } catch {}
   return null;
 }
+// While a slide of an auto post is on the canvas this holds your own collage, so editing the
+// post never overwrites what you were working on.
+let borrowed = null;
 let persistTimer = 0;
 function persist() {
+  if (borrowed !== null) return;
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
@@ -1169,13 +1173,22 @@ function copyButton(text) {
   } }, 'Copy');
 }
 
+// What dismissing the banner has to do besides hiding it. An auto post's banner is the only way
+// back out of the slide on the canvas, so its ✕ must put your own collage back, not just vanish.
+let bannerClose = null;
 function showBanner(...kids) {
   const b = $('#banner');
   b.innerHTML = '';
-  b.append(...kids, h('button', { class: 'ghost small close', title: 'Dismiss', onclick: hideBanner }, '✕'));
+  b.append(...kids, h('button', { class: 'ghost small close', title: 'Dismiss', onclick: dismissBanner }, '✕'));
   b.classList.remove('hidden', 'wrap');
+  bannerClose = null;
 }
-function hideBanner() { $('#banner').classList.add('hidden'); }
+function dismissBanner() {
+  const after = bannerClose;
+  hideBanner();
+  after?.();
+}
+function hideBanner() { bannerClose = null; $('#banner').classList.add('hidden'); }
 
 function updateResultView(r, { quiet = false } = {}) {
   if (r.error) return h('p', { class: 'hint err-text' }, r.error);
@@ -1317,6 +1330,57 @@ function rebuildStylePanelIfStale() {
   if (sig !== styleSig && liveBefore === null) { styleSig = sig; rebuildStylePanel(); }
 }
 
+// ------------------------------------------------------------ auto posts
+
+/** Put a slide of an auto post on the canvas, keeping your own collage to come back to. */
+function loadBorrowed(doc) {
+  if (borrowed === null) borrowed = snap();
+  state = { ...defaults(), ...doc };
+  selected = null;
+  undoStack = []; redoStack = [];
+  for (const t of Object.values(state.tiles)) if (!mediaById[t.mediaId]) delete state.tiles[t.id];
+  if (state.tree && L.leaves(state.tree).some((id) => !state.tiles[id])) relayout();
+  updateUndo();
+  rebuildStylePanel();
+  render();
+}
+
+function releaseBorrowed() {
+  if (borrowed === null) return;
+  const mine = borrowed;
+  borrowed = null;
+  state = JSON.parse(mine);
+  selected = null;
+  undoStack = []; redoStack = [];
+  updateUndo();
+  rebuildStylePanel();
+  persist();
+  render();
+}
+
+async function reloadLibrary() {
+  library = (await (await fetch('/api/media')).json().catch(() => [])) || [];
+  for (const k of Object.keys(mediaById)) delete mediaById[k];
+  for (const m of library) mediaById[m.id] = m;
+  renderLibrary();
+}
+
+const autoCtx = {
+  h, modal, toast, slider, hideBanner,
+  /** A banner whose ✕ does the same as its own leave button, rather than stranding the slide. */
+  showBanner(onClose, ...kids) { showBanner(...kids); bannerClose = onClose; },
+  get caps() { return caps; },
+  loadBorrowed, releaseBorrowed, reloadLibrary,
+  currentPayload: buildPayload,
+  currentState: () => JSON.parse(snap()),
+};
+let auto = null;
+async function openAuto() {
+  if (!auto) auto = (await import('./auto.js')).mount(autoCtx);
+  auto.open();
+}
+
+$('#btnAutoPost').addEventListener('click', openAuto);
 $('#btnUndo').addEventListener('click', undo);
 $('#btnRedo').addEventListener('click', redo);
 $('#btnNew').addEventListener('click', () => startDialog({ fresh: true }));
@@ -1357,11 +1421,15 @@ document.addEventListener('keydown', (e) => {
 
 async function init() {
   try {
+    // A reload has no slide open, so the editor goes back to your own library whatever the
+    // server was last pointed at.
+    await fetch('/api/auto/release', { method: 'POST' }).catch(() => {});
     library = await (await fetch('/api/media')).json();
     caps = await (await fetch('/api/capabilities')).json();
   } catch {
     toast('Could not reach the local server', true);
   }
+  $('#btnAutoPost').classList.toggle('hidden', !caps.autoPost);
   for (const m of library) mediaById[m.id] = m;
   const first = !state;
   if (first) state = defaults();

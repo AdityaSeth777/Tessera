@@ -102,6 +102,27 @@ class _Library:
         return False
 
 
+_OWN: dict | None = None
+ACTIVE: Path | None = None
+
+
+def activate(home: Path | None) -> None:
+    """Point Tessera at an auto library, or back at the library you curated by hand.
+
+    One person, one Mac, one window: which library is in use is the same question as which post
+    is on screen, so it is held here rather than threaded through every request. The server only
+    switches between posts, and refuses to while a render is running.
+    """
+    global _OWN, ACTIVE
+    if ACTIVE is None:      # remembered on the way out, so it is always the current one
+        _OWN = {name: getattr(media, name) for name, _ in _Library.FIELDS}
+    for name, make in _Library.FIELDS:
+        setattr(media, name, _OWN[name] if home is None else make(home))
+    if home is not None:
+        (home / "cache").mkdir(parents=True, exist_ok=True)
+    ACTIVE = home
+
+
 def scan(opts: Options, progress=None) -> Result:
     """Read the folder and work out the slides. Renders nothing."""
     analyse.require()
@@ -169,12 +190,13 @@ def scan(opts: Options, progress=None) -> Result:
     return res
 
 
-def finish(res: Result, opts: Options, progress=None) -> Result:
-    """Fill, import and render the slides that `scan` worked out."""
-    say = progress or (lambda **_: None)
-    out_dir = opts.out.expanduser()
-    out_dir.mkdir(parents=True, exist_ok=True)
+def prepare(res: Result, opts: Options, progress=None) -> Result:
+    """Fill and import the slides' photos, so they have ids and previews.
 
+    Split from the rendering so the slides can be looked at, and changed, before anything is
+    written: once this has run every member has a media id the editor can open.
+    """
+    say = progress or (lambda **_: None)
     scratch = Path(tempfile.mkdtemp(prefix="tessera-auto-"))
     try:
         with _Library(res.library):
@@ -189,24 +211,38 @@ def finish(res: Result, opts: Options, progress=None) -> Result:
                                                  filled=bool(meta and m.get("filled")), why=err))
             keep = [(s, p) for s, p in zip(res.slides, res.plans) if s["members"]]
             res.slides, res.plans = [s for s, _ in keep], [p for _, p in keep]
-
-            build.clear_old_slides(out_dir)
-            say(stage="render", total=len(res.slides))
-            for i, (slide, plan) in enumerate(zip(res.slides, res.plans), 1):
-                info = build.render_slide(slide, plan, out_dir, i, res.library / "cache",
-                                          opts.video_width)
-                info["fill"] = fill_fraction([m["aspect"] for m in slide["members"]], res.shape)
-                info["index"] = i
-                res.rendered.append(info)
-                say(stage="render", n=i, total=len(res.slides), file=info["file"].name,
-                    long_edge=info["long_edge"], hdr=info["hdr"])
-            save_plans(res, out_dir)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return res
 
 
-def save_plans(res: Result, out_dir: Path) -> Path:
+def render_all(res: Result, opts: Options, progress=None, payloads=None) -> Result:
+    """Write the slides. `payloads` overrides what a slide looks like, by index, after an edit."""
+    say = progress or (lambda **_: None)
+    out_dir = opts.out.expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res.rendered = []
+    with _Library(res.library):
+        build.clear_old_slides(out_dir)
+        say(stage="render", total=len(res.slides))
+        for i, (slide, plan) in enumerate(zip(res.slides, res.plans), 1):
+            info = build.render_slide(slide, plan, out_dir, i, res.library / "cache",
+                                      opts.video_width, (payloads or {}).get(i))
+            info["fill"] = fill_fraction([m["aspect"] for m in slide["members"]], res.shape)
+            info["index"] = i
+            res.rendered.append(info)
+            say(stage="render", n=i, total=len(res.slides), file=info["file"].name,
+                long_edge=info["long_edge"], hdr=info["hdr"])
+        save_plans(res, out_dir, payloads)
+    return res
+
+
+def finish(res: Result, opts: Options, progress=None) -> Result:
+    """Fill, import and render the slides that `scan` worked out."""
+    return render_all(prepare(res, opts, progress), opts, progress)
+
+
+def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
     """Write what each slide is made of, so it can be reopened and changed later."""
     import json
     doc = {
@@ -220,7 +256,8 @@ def save_plans(res: Result, out_dir: Path) -> Path:
             "fill": round(fill_fraction([m["aspect"] for m in s["members"]], res.shape), 4),
             "members": [{"id": m.get("id"), "name": m["path"].name, "aspect": m["aspect"]}
                         for m in s["members"]],
-            "payload": build.payload_for(p),
+            "payload": (payloads or {}).get(i) or build.payload_for(p),
+            "edited": bool((payloads or {}).get(i)),
         } for i, (s, p) in enumerate(zip(res.slides, res.plans), 1)],
     }
     path = out_dir / "slides.json"

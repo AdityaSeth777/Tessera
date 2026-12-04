@@ -16,9 +16,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
-from .. import color, gainmap, media, render
+from .. import color, gainmap, layout, media, render
 from . import IG_MAX_VIDEO_SECS, IG_WIDTH, MAX_LONG_EDGE
-from .plan import PADDING
+from .plan import PADDING, STYLE
 
 
 def _pad_into(im: Image.Image, out_w: int, out_h: int, sigma: float) -> Image.Image:
@@ -99,7 +99,10 @@ def full_quality_width(plan: dict, source: dict) -> int:
     a = plan["aspect"][0]
     limit = float("inf")
     for tile in plan["tiles"]:
-        sw, sh = source[tile["mediaId"]]
+        px = source.get(tile["mediaId"])
+        if not px:
+            continue          # an edit brought in a photo this slide didn't start with
+        sw, sh = px
         k = min(tile["w"] / sw, tile["h"] / (a * sh))     # contain scale per pixel of canvas width
         if k > 0:
             limit = min(limit, 1.0 / k)
@@ -165,16 +168,38 @@ def payload_for(plan: dict) -> dict:
     return {"canvas": {"aspect": plan["aspect"], "bg": PADDING}, "time": 0, "tiles": plan["tiles"]}
 
 
+def editor_state(slide: dict, plan: dict) -> dict:
+    """A planned slide as an editor document, so it can be opened and changed like any collage.
+
+    The renderer wants flat rectangles; the editor wants the tree they came from, so that moving
+    one photo re-flows its neighbours instead of leaving a hole. Both come out of the same plan.
+    """
+    by_pid = {m["pid"]: m for m in slide["members"] if m.get("id")}
+    tiles = {pid: {"id": pid, "mediaId": by_pid[pid]["id"], "fit": "contain", "zoom": 1,
+                   "panX": 0, "panY": 0, "floating": False, "rect": None, "rotation": 0,
+                   "z": 0, "start": 0, "audio": False}
+             for pid in layout.leaves(plan["tree"]) if pid in by_pid}
+    return {"canvas": {"format": "custom", "aspect": list(plan["aspect"]), "bg": PADDING},
+            "style": dict(STYLE), "keepOrder": True, "zTop": 0,
+            "tiles": tiles, "tree": layout.clone(plan["tree"])}
+
+
 def render_slide(slide, plan, out_dir: Path, index: int, log_dir: Path,
-                 video_width: int = IG_WIDTH) -> dict:
-    """Render one slide at the largest size that enlarges nothing, and report what came out."""
-    ratio = plan["aspect"][0]
+                 video_width: int = IG_WIDTH, payload: dict | None = None) -> dict:
+    """Render one slide at the largest size that enlarges nothing, and report what came out.
+
+    `payload` replaces the planned arrangement with one the editor saved, which may have moved,
+    resized, cropped or removed tiles. The size is worked out from whichever is being rendered,
+    so an edit that scales a photo up is still never enlarged past its own pixels.
+    """
+    payload = payload or payload_for(plan)
+    ratio = payload["canvas"]["aspect"][0] / payload["canvas"]["aspect"][1]
     hdr = any(m.get("hdr") for m in slide["members"])
-    width = full_quality_width(plan, {m["id"]: m["px"] for m in slide["members"]})
+    width = full_quality_width({"aspect": [ratio, 1], "tiles": payload["tiles"]},
+                               {m["id"]: m["px"] for m in slide["members"]})
     if slide["kind"] == "video":
         width = min(width, video_width)
     long_edge = round(width if ratio >= 1 else width / ratio)
-    payload = payload_for(plan)
 
     render.EXPORT_DIR = out_dir
     if slide["kind"] == "video":
