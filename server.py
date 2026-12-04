@@ -20,12 +20,15 @@ from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, redirect, request, send_from_directory
+from werkzeug.exceptions import HTTPException
 from werkzeug.serving import ThreadedWSGIServer
 
 from collage import __version__, media, render, settings, updates
+from collage.auto import web as auto_web
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=str(ROOT / "static"), static_url_path="/static")
+app.register_blueprint(auto_web.bp)
 
 jobs: dict[str, dict] = {}
 PORT = int(os.environ.get("PORT", 5173))
@@ -128,6 +131,15 @@ def local_only():
         return redirect("/", 302)  # an old token in the address bar, but the cookie is current
 
 
+@app.errorhandler(HTTPException)
+def api_errors(e):
+    # The editor reads every /api answer as JSON, so an abort() there must not come back as
+    # Werkzeug's HTML error page. Pages keep the HTML one.
+    if not request.path.startswith("/api/"):
+        return e
+    return jsonify({"error": e.description, "status": e.code}), e.code
+
+
 @app.after_request
 def no_sniff(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -143,7 +155,8 @@ def index():
 def capabilities():
     return jsonify({"app": "Tessera", "version": __version__, "install": settings.INSTALL,
                     "canReveal": settings.can_pick_folder(),
-                    "appleHdrHeic": render.gainmap.apple_writer_available(), "proof": proof(TOKEN)})
+                    "appleHdrHeic": render.gainmap.apple_writer_available(),
+                    "autoPost": auto_web.analyse.available(), "proof": proof(TOKEN)})
 
 
 def _settings_view(s: dict) -> dict:

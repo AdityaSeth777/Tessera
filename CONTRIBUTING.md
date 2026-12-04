@@ -51,11 +51,16 @@ The [Project layout](README.md#project-layout) and [Architecture](README.md#arch
 | Color transforms, LUTs, tone mapping | `collage/color.py` |
 | HDR gain maps | `collage/gainmap.py` |
 | Compositing stills and video | `collage/render.py` |
+| Auto post: what belongs on a slide | `collage/auto/group.py`, `collage/auto/shape.py` |
+| Auto post: arranging, filling and writing a slide | `collage/auto/plan.py`, `collage/auto/build.py` |
+| Auto post: the review surface | `collage/auto/web.py`, `static/js/auto.js` |
 
 ## Things that must stay in sync
 
 - **Placement math exists twice:** in `layout.js` for the preview and in `render.py` for the export. If you change crop, pan or zoom in one, change the other the same way, or exports will stop matching the editor.
-- **The browser owns layout.** The server receives final normalized rectangles and never recomputes the layout. Keep it that way.
+- **The browser owns layout for the editor.** When you are editing, the server receives final normalized rectangles and never recomputes the layout. Keep it that way.
+- **Layout math exists twice too:** `static/js/layout.js` for the editor, and `collage/layout.py` so Auto post can arrange a slide with no browser in the loop. They must agree exactly; `tests/test_layout_parity.py` runs both over the same inputs and fails if they don't. Change one, change the other.
+- **The grouper and the planner must cost a slide the same way.** `shape.shape_cost()` decides *what* goes on a slide and `plan.misfit()` decides *how* it is arranged; if they drift, the grouper puts photos together expecting one arrangement and the planner picks another. `tests/test_auto_consistency.py` is the guard.
 - **Clip timing:** the preview transport and the video exporter both use `clip_time(t) = start + (t mod (duration − start))`.
 
 ## Changing color or HDR code

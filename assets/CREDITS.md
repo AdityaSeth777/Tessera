@@ -13,3 +13,5 @@ The demo video shows the real Tessera app working on these photos. No people app
 | Sunrise over the sea | Greg Zaal / Poly Haven | [Umhlanga Sunrise](https://polyhaven.com/a/umhlanga_sunrise) | CC0 |
 
 The heat map in the video is the pug photo's real gain map, read with Tessera's own `gainmap.py` and colored for display. The soundtrack was generated for this video.
+
+The silent inline preview (`demo-preview.webp`) shows Auto post sorting a folder of eight photos into four slides, with the first slide then opened in the editor and saved back. The eight are every photo in the table above, counting two frames from *The Sky Is On Fire*. It is a screen recording of the real app; the 54-second video is a walkthrough of the editor and does not include Auto post.

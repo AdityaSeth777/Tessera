@@ -168,3 +168,59 @@ def test_apple_heic_round_trip(tmp_path):
     gain, headroom = got
     assert headroom == pytest.approx(4.0, rel=0.01)
     assert np.asarray(gain).mean() > 240
+
+
+def _write_jpeg_with_gainmap(base: Image.Image, gain: Image.Image, headroom: float, out):
+    """An iPhone "_Original.jpg": an ordinary JPEG with the gain map hung off it as ImageIO aux data."""
+    import Quartz
+    from Foundation import NSData, NSURL
+
+    rgb = np.asarray(base.convert("RGB"))
+    h, w = rgb.shape[:2]
+    rgba = np.ascontiguousarray(np.dstack([rgb, np.full((h, w), 255, np.uint8)]))
+    prov = Quartz.CGDataProviderCreateWithData(None, rgba.tobytes(), rgba.nbytes, None)
+    cg = Quartz.CGImageCreate(w, h, 8, 32, w * 4, Quartz.CGColorSpaceCreateDeviceRGB(),
+                              Quartz.kCGImageAlphaNoneSkipLast, prov, None, False, 0)
+    dest = Quartz.CGImageDestinationCreateWithURL(NSURL.fileURLWithPath_(str(out)), "public.jpeg", 1, None)
+    Quartz.CGImageDestinationAddImage(dest, cg, {Quartz.kCGImageDestinationLossyCompressionQuality: 0.95})
+    gm = np.ascontiguousarray(np.asarray(gain.convert("L"), np.uint8))
+    meta = Quartz.CGImageMetadataCreateMutable()
+    Quartz.CGImageMetadataRegisterNamespaceForPrefix(meta, "http://ns.apple.com/HDRGainMap/1.0/", "HDRGainMap", None)
+    Quartz.CGImageMetadataSetValueWithPath(meta, None, "HDRGainMap:HDRGainMapHeadroom", float(headroom))
+    Quartz.CGImageDestinationAddAuxiliaryDataInfo(dest, Quartz.kCGImageAuxiliaryDataTypeHDRGainMap, {
+        Quartz.kCGImageAuxiliaryDataInfoData: NSData.dataWithBytes_length_(gm.tobytes(), gm.nbytes),
+        Quartz.kCGImageAuxiliaryDataInfoDataDescription: {
+            "Width": gm.shape[1], "Height": gm.shape[0], "BytesPerRow": gm.shape[1], "PixelFormat": gainmap._L008},
+        Quartz.kCGImageAuxiliaryDataInfoMetadata: meta,
+    })
+    assert Quartz.CGImageDestinationFinalize(dest)
+
+
+@macos_only
+def test_gainmap_is_read_from_jpeg_not_just_heic(tmp_path):
+    """iPhone "Export Unmodified Original" writes JPEG; pillow_heif cannot see its gain map."""
+    if not gainmap.apple_writer_available():
+        pytest.skip("PyObjC Quartz not installed")
+    base = Image.new("RGB", (128, 96), (180, 140, 90))
+    # Half dim, half bright, so a wrong rotation would not score as the best orientation.
+    arr = np.zeros((96, 128), np.uint8)
+    arr[:, 64:] = 255
+    base = Image.fromarray(np.dstack([arr // 2 + 60] * 3))
+    out = tmp_path / "IMG_0001_Original.jpg"
+    _write_jpeg_with_gainmap(base, Image.fromarray(arr), 3.5, out)
+
+    assert gainmap._read_apple_gainmap(out) is None  # the HEIC reader genuinely cannot
+    got = gainmap.read_apple_gainmap(out)
+    assert got is not None
+    gain, headroom = got
+    assert headroom == pytest.approx(3.5, rel=0.01)
+    assert gain.size == (128, 96)
+    got = np.asarray(gain)
+    assert got[:, :32].mean() < 20 and got[:, 96:].mean() > 235
+
+
+@macos_only
+def test_jpeg_without_a_gainmap_stays_sdr(tmp_path):
+    out = tmp_path / "plain.jpg"
+    Image.new("RGB", (64, 48), (120, 120, 120)).save(out)
+    assert gainmap.read_apple_gainmap(out) is None

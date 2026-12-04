@@ -4,6 +4,24 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- **Auto post**: point Tessera at a folder of photos and clips and get one Instagram carousel out of it. Click **Auto post** in the editor, or run `tessera auto ~/Pictures/Trip`.
+  - Photos that belong together share a slide. Tessera looks at what is in each photo and how it looks, using Apple's Vision framework, and groups by subject first; shape is only used to settle what is left over.
+  - **Nothing is cropped.** Each slide's arrangement is chosen so that the photos on it fill a slide of the carousel's shape by themselves. Where that can't be reached, the gap is filled with a blurred, zoomed copy of the photo rather than cutting into it.
+  - Every slide comes out the same shape, which is what lets Instagram keep the HDR. 3:4, 4:5, 1:1, or whichever shape suits the folder best.
+  - Photos are written at the largest size that enlarges nothing; clips are capped at 1080p, muted, and grouped only with other clips.
+  - Screenshots, scans and receipts are left out, and the same shot twice is kept once. Both can be turned off.
+  - **You can change any slide before it is written.** The review strip shows the real slides; click **Edit** on one and it opens in the full editor, with the folder's other photos in the library panel to swap one in. Save it back to the post, or discard it. Your own collage is kept and comes back when you finish.
+  - Each post keeps its own photo library, so nothing from the folder lands in the library you curated by hand. It is what lets you reopen a slide later without reading the whole folder again. **Folders Tessera is keeping something for**, in the Auto post dialog, lists them with what each costs and a Delete button; `tessera auto <folder> --forget` does the same from the terminal.
+  - Your folder is only read: files are copied, never moved, and nothing in it is changed.
+  - Needs macOS, for Apple's Vision framework. The button and the command say so on other systems.
+
+### Fixed
+- **HDR was being dropped from every JPEG.** iPhones put the same gain map in a shared or `_Original.jpg` photo as in the HEIC it came from, but Tessera only read gain maps out of HEIC files, so a JPEG lost its HDR silently on import. It now reads them through ImageIO as well. In one folder of 39 photos this took the HDR count from 19 to 31.
+- Videos whose only decodable audio was not the first audio track exported silently.
+
 ## [1.0.0] - 2026-11-30
 
 The first release with **Tessera for Mac**. Everything from 0.2.0 is included; see the [0.2.0 notes](https://github.com/AdityaSeth777/Tessera/releases/tag/v0.2.0) for the full list (Homebrew install, setup and Settings, the per-launch secret, and more).

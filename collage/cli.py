@@ -187,8 +187,17 @@ def _restart_hint(background: bool) -> str:
 
 
 def main(argv=None) -> int:
+    # `auto` takes a folder and flags of its own, so it is split off before the editor's parser
+    # rather than folded into it.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "auto":
+        from .auto.cli import main as auto_main
+        return auto_main(argv[1:])
+
     p = argparse.ArgumentParser(prog="tessera", description="Make photo collages that keep your iPhone's color and HDR.")
-    p.add_argument("command", nargs="?", choices=["setup"], help="setup: answer the first-run questions again")
+    p.add_argument("command", nargs="?", choices=["setup"],
+                   help="setup: answer the first-run questions again. "
+                        "auto <folder>: sort a folder into a carousel (see `tessera auto --help`)")
     p.add_argument("--version", action="version", version=f"Tessera {__version__}")
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)), help=argparse.SUPPRESS)
     p.add_argument("--no-browser", action="store_true", help="don't open the editor in a browser")

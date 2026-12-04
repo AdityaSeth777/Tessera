@@ -297,7 +297,8 @@ def _render_clip_segment(m, t, vis, tile_size, radius_px, start, fps, target, wa
         chain.append(f"rotate={a:.6f}:ow=rotw({a:.6f}):oh=roth({a:.6f}):c=none:bilinear=1")
     graph.append(",".join(chain) + f",format={planar if hdr else 'bgra'}[v]")
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(graph), "-map", "[v]"]
-    cmd += ["-map", "0:a:0", "-c:a", "pcm_s16le", "-ar", "48000"] if want_audio else ["-an"]
+    cmd += (["-map", f"0:a:{m.get('audioTrack', 0)}", "-c:a", "pcm_s16le", "-ar", "48000"]
+            if want_audio else ["-an"])
     cmd += ["-t", f"{seg_len:.4f}", "-c:v", "ffv1", "-level", "3", "-pix_fmt", planar if hdr else "bgra", str(out)]
     with open(log_path, "a") as log:
         log.write(" ".join(cmd) + "\n\n")
