@@ -4,6 +4,8 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
 ### Added
 - **Auto post**: point Tessera at a folder of photos and clips and get one Instagram carousel out of it. Click **Auto post** in the editor, or run `tessera auto ~/Pictures/Trip`.
   - Photos that belong together share a slide. Tessera looks at what is in each photo and how it looks, using Apple's Vision framework, and groups by subject first; shape is only used to settle what is left over.
