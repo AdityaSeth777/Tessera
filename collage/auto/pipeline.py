@@ -55,6 +55,28 @@ def library_for(folder: Path) -> Path:
     return media.WORKSPACE / "auto" / slug
 
 
+def forget_media(home: Path) -> None:
+    """Drop a run's imported copies, keeping what Vision said about the originals.
+
+    The analysis cache is the expensive part and stays valid as long as the files do; the media
+    is just copies, and re-importing them is quick.
+    """
+    shutil.rmtree(home / "media", ignore_errors=True)
+    shutil.rmtree(home / "cache", ignore_errors=True)
+    (home / "cache").mkdir(parents=True, exist_ok=True)
+
+
+def forget_folder(folder: Path) -> Path:
+    """Remove everything remembered about a folder, analysis included."""
+    home = library_for(folder)
+    shutil.rmtree(home, ignore_errors=True)
+    return home
+
+
+def library_size(home: Path) -> int:
+    return sum(p.stat().st_size for p in home.rglob("*") if p.is_file())
+
+
 class _Library:
     """Point the media and render modules at one library for the duration of a run."""
 
@@ -156,6 +178,10 @@ def finish(res: Result, opts: Options, progress=None) -> Result:
     scratch = Path(tempfile.mkdtemp(prefix="tessera-auto-"))
     try:
         with _Library(res.library):
+            # Each import gets a fresh id, so without this a folder run twice would keep both
+            # copies of everything and the library would grow without bound. The previous run's
+            # slides are superseded anyway: the grouping has just been worked out again.
+            forget_media(res.library)
             say(stage="import", total=sum(len(s["members"]) for s in res.slides))
             res.broken = build.import_slides(
                 res.slides, res.plans, scratch, opts.video_width, opts.fill,

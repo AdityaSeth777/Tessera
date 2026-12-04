@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from . import MAX_SLIDES, analyse, group
-from .pipeline import Options, finish, library_for, scan
+from .pipeline import Options, finish, forget_folder, library_for, library_size, scan
 
 DEFAULT_OUT = Path("~/Pictures/Tessera Auto")
 
@@ -45,6 +45,9 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     p.add_argument("--several-posts", action="store_true",
                    help=f"split into more than one post instead of fitting {MAX_SLIDES} slides")
     p.add_argument("--rescan", action="store_true", help="look at every file again")
+    p.add_argument("--forget", action="store_true",
+                   help="delete what Tessera kept for this folder and stop "
+                        "(the folder itself and any finished slides are untouched)")
     return p
 
 
@@ -91,6 +94,17 @@ def main(argv=None) -> int:
         print(f"  Not a folder: {opts.folder}", file=sys.stderr)
         return 1
 
+    if a.forget:
+        home = library_for(opts.folder)
+        if not home.exists():
+            print(f"  Nothing kept for {opts.folder.name}.")
+            return 0
+        freed = library_size(home) / 1048576
+        forget_folder(opts.folder)
+        print(f"  Forgot {opts.folder.name}, freeing {freed:.0f} MB.")
+        print("  Your photos and any slides already written are untouched.")
+        return 0
+
     print(f"  Reading {opts.folder}")
     res = scan(opts, _progress)
     if not res.slides:
@@ -131,6 +145,8 @@ def main(argv=None) -> int:
     print(f"\r  Rendered {len(res.rendered)} slides, {total_mb:.0f} MB" + " " * 30)
     if filled:
         print(f"  {filled} photo(s) got a blurred fill rather than being cropped")
-    print(f"  Library: {library_for(opts.folder)}")
+    home = library_for(opts.folder)
+    print(f"  Library: {home}  ({library_size(home) / 1048576:.0f} MB, "
+          f"delete with --forget)")
     print(f"\n  Open them:  open '{opts.out.expanduser()}'")
     return 0
