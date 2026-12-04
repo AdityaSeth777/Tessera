@@ -4,10 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import MAX_SLIDES, analyse, group
+from . import DEFAULT_OUT, MAX_SLIDES, analyse, group
 from .pipeline import Options, finish, forget_folder, library_for, library_size, scan
-
-DEFAULT_OUT = Path("~/Pictures/Tessera Auto")
 
 HELP = """\
 Sort a folder of photos and clips into one Instagram carousel.

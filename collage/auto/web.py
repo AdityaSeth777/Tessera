@@ -8,6 +8,7 @@ rest of the time your own library is the one on screen, and the post's slides ar
 
 import re
 import shutil
+import subprocess
 import threading
 import time
 import traceback
@@ -17,8 +18,7 @@ from pathlib import Path
 from flask import Blueprint, abort, jsonify, request, send_from_directory
 
 from .. import settings
-from . import MAX_SLIDES, analyse, build, group, pipeline
-from .cli import DEFAULT_OUT
+from . import DEFAULT_OUT, MAX_SLIDES, analyse, build, group, pipeline
 from .pipeline import Options
 
 bp = Blueprint("auto", __name__, url_prefix="/api/auto")
@@ -329,7 +329,6 @@ def reveal():
     out = _post["out"]
     if not out.is_dir():
         abort(404)
-    import subprocess
     subprocess.run(["open", str(out)], check=False)
     return jsonify({"ok": True})
 
