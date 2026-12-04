@@ -9,9 +9,9 @@
 
 An iPhone photo holds more than an ordinary picture. It has colors richer than a standard screen can show (called *Display P3*), plus a hidden brightness layer that makes skies, lamps and reflections glow on HDR screens. Many collage apps and websites flatten all of that into a plain JPEG, often on a server you've never heard of. Tessera builds the collage on your own Mac and keeps both.
 
-[![Silent preview of the Tessera demo. Click for the full video.](assets/demo-preview.webp)](assets/demo.mp4)
+[![Silent preview of Auto post: a folder of photos is sorted into carousel slides, one slide is opened in the editor and saved back. Click for the full video of the editor.](assets/demo-preview.webp)](assets/demo.mp4)
 
-<sub>Silent preview. **[Watch the full 54-second demo with sound](assets/demo.mp4)**. It shows the real app working on openly licensed photos ([credits](assets/CREDITS.md)).</sub>
+<sub>Silent preview of [Auto post](#auto-post-a-folder-in-a-carousel-out): a folder of eight photos becomes four slides, and one slide is changed in the editor. **[Watch the full 54-second demo with sound](assets/demo.mp4)**. It is a walkthrough of the editor and does not include Auto post. Both use openly licensed photos ([credits](assets/CREDITS.md)).</sub>
 
 ---
 
