@@ -38,6 +38,7 @@ Tessera keeps the whole process on your Mac.
 - **Mix anything.** HEIC, JPEG, PNG, TIFF, WebP, AVIF, plus MOV/MP4 — including iPhone HDR/HLG video.
 - **Videos play inside their tile.** A collage with clips exports as a video.
 - **Layouts for 1–10 tiles:** Auto layout (minimizes cropping), 106 templates, draggable dividers, freeform mode.
+- **A whole folder into one carousel.** [Auto post](#auto-post-a-folder-in-a-carousel-out) sorts a folder into Instagram slides by what's in the photos, shaping each slide so nothing has to be cropped. Change any slide in the editor before it's written. macOS only.
 - **Style controls:** Canvas format (1:1, 4:5, 9:16, 16:9, print sizes, A-series, custom), sharp/rounded/circle tiles, spacing and border sliders, padding color by picker, hex code, or swatch.
 
 ---
@@ -143,6 +144,7 @@ Opens the editor at `http://127.0.0.1:5173` with this launch's secret. If you cl
 | Undo / redo | ⌘Z / ⇧⌘Z |
 | Play videos | Space, or the transport bar under the canvas |
 | Change the export folder or update checks | **Settings** |
+| Turn a whole folder into one carousel | **Auto post** (macOS). See [Auto post](#auto-post-a-folder-in-a-carousel-out) |
 
 **In the Mac app**, a few things work like a Mac app instead of a web page:
 
@@ -150,6 +152,55 @@ Opens the editor at `http://127.0.0.1:5173` with this launch's secret. If you cl
 - Choosing the export folder uses the normal Mac folder picker.
 - **Open Tessera at login** and what closing the window does (quit, or keep running in the Dock) can be changed in **Settings**.
 - Help > **Third-party Licenses** lists the open source parts inside the app.
+
+## Auto post: a folder in, a carousel out
+
+A folder of holiday photos is not a post. Sorting it by hand — what goes with what, which four
+fit a slide without one of them being cut in half, what shape the whole thing should be — is the
+slow part, and it's the part Tessera can do for you.
+
+Click **Auto post** in the editor, or from the terminal:
+
+```bash
+tessera auto ~/Pictures/Trip            # make the post
+tessera auto ~/Pictures/Trip --plan     # show what it would make, render nothing
+```
+
+You get one Instagram carousel: up to 20 slides, each the same shape, written to
+`~/Pictures/Tessera Auto/<folder name>` in posting order.
+
+**Nothing is cropped.** That is the whole constraint the rest follows from. If four portraits are
+put in a 2×2 they make a slide of exactly 3:4 with no gaps; a 4:3 over two portraits makes
+0.706. So Tessera works out, for every way a set of photos could be arranged, the shape that
+arrangement wants to be, and picks groups and arrangements that land on the carousel's shape by
+themselves. Where nothing in the folder can complete a shape, the gap is filled with a blurred,
+zoomed copy of the photo rather than cutting into it.
+
+Subject comes first, though. Photos are grouped by what is in them and how they look — Apple's
+Vision framework reads both — and shape is only used to settle what is left over. Two shots of
+the same toy car stay together even when splitting them would fill a slide better.
+
+| | |
+| --- | --- |
+| Shape | One shape for the whole carousel, which is what lets Instagram keep the HDR. 3:4 by default; `--shape auto` picks what suits the folder |
+| Size | Photos at the largest size that enlarges nothing; clips capped at 1080p |
+| Clips | Grouped only with other clips, and muted — add music when you post |
+| Left out | Screenshots, scans and receipts, and the second copy of the same shot. `--keep-junk`, `--keep-duplicates` keep them |
+| Your folder | Only read. Files are copied, never moved, and nothing in it is changed |
+
+**Changing a slide before it is written.** The review strip shows the real slides, not a sketch.
+Click **Edit** on one and it opens in the full editor — templates, dividers, freeform, the lot —
+with the folder's other photos in the library panel so you can swap one in. **Save to the post**
+keeps the change; **Discard** throws it away. The collage you were working on is kept the whole
+time and comes back when you finish. Nothing is written to disk until you click **Write the
+slides**.
+
+Each post keeps its own photo library, under Tessera's data folder, so a scan never fills the
+library you curated by hand. `tessera auto <folder> --forget` deletes it; your photos and any
+slides already written stay.
+
+This needs macOS, because it uses Apple's Vision framework. Elsewhere the button is hidden and
+the command says so.
 
 ## Export formats
 
@@ -189,6 +240,7 @@ Opens the editor at `http://127.0.0.1:5173` with this launch's secret. If you cl
    - [Frame-accurate looping](#711-frame-accurate-looping)
    - [Preview playback sync](#712-preview-playback-sync)
    - [Undo / redo history](#713-undo--redo-history)
+   - [Auto post: grouping and slide shape](#714-auto-post-grouping-and-slide-shape)
 5. [Security model](#security-model)
 6. [HTTP API](#http-api)
 7. [Project layout](#project-layout)
@@ -275,6 +327,18 @@ flowchart TD
     media --> color
     media --> gainmap
     appjs["static/js/app.js"] --> layoutjs["static/js/layout.js"]
+    appjs --> autojs["static/js/auto.js"]
+    server --> autoweb["collage/auto/web.py"]
+    autoweb --> pipeline["collage/auto/pipeline.py"]
+    pipeline --> analyse["collage/auto/analyse.py"]
+    pipeline --> group["collage/auto/group.py"]
+    pipeline --> planner["collage/auto/plan.py"]
+    pipeline --> build["collage/auto/build.py"]
+    group --> shape["collage/auto/shape.py"]
+    planner --> shape
+    planner --> layoutpy["collage/layout.py"]
+    build --> render
+    build --> media
 ```
 
 ### Responsibility split
@@ -1053,6 +1117,59 @@ flowchart TD
     R["⇧⌘Z"] --> R1["undoStack.push(now)<br/>state = redoStack.pop()"]
 ```
 
+### 7.14 Auto post: grouping and slide shape
+
+The constraint is **nothing is cropped**, and every slide in the carousel is the same shape. A
+photo placed in a cell it cannot fill leaves a bar, so the question "which photos go together"
+and the question "what shape is this slide" are the same question.
+
+**What shape an arrangement wants to be.** Side by side, aspect ratios add; stacked, their
+reciprocals add. Recursing over every way to split a set in two enumerates every guillotine
+arrangement of it, and with it every shape the set could make with no gaps at all
+(`shape.natural_trees`):
+
+| Set | Arrangement | Natural shape |
+| --- | --- | --- |
+| four 3:4 portraits | 2×2 | 0.750 — exactly 3:4 |
+| two 4:3 | stacked | 0.667 |
+| one 4:3 over two 3:4 | — | 0.706 |
+
+**What a slide costs.** How far its best arrangement lands from the carousel's shape, plus a
+penalty for unevenness:
+
+```
+cost = (1 − min(natural, target) / max(natural, target)) + 0.35 × unevenness(tile shares)
+```
+
+The second term is not cosmetic. Four 9:16 clips fill a 3:4 canvas *exactly* — one full-height
+clip beside three slivers — which is the cheapest arrangement on fill alone and looks terrible.
+The same number is used by the grouper and by the planner (`shape.UNEVEN` is `plan.UNEVEN`);
+`tests/test_auto_consistency.py` fails if they ever drift, because a grouper promising 6% fill
+and a planner delivering 40% is a bug nothing else would catch.
+
+**The order the decisions are made in** (`group.group_media`) matters more than any of the
+weights:
+
+```mermaid
+flowchart TD
+    A["every photo: Vision labels, aesthetics,<br/>feature print, faces, time taken"] --> B
+    B["distance = looks · 0.45 + subject · 0.35 + time · 0.20<br/>(labels IDF-weighted; prints by cosine)"] --> C
+    C["1. merge closest — subject decides, up to 4 per slide"] --> D
+    D["2. reshape within a subject — rearrange a group<br/>that cannot make the carousel's shape"] --> E
+    E["3. rescue filler — join two whole slides,<br/>only when both are near and both have bars"] --> F
+    F["pin the shape, lay out every slide, write"]
+```
+
+Stage 3 joins slides **whole** and never reaches inside one. Lifting a single photo out of a
+slide to patch an unrelated one is what separates two shots of the same toy car, and no gain in
+fill is worth that. It only fires when the two slides are within `REACH` of each other and
+joining actually reduces the total bar area.
+
+**The fill that is left.** Some is unavoidable: a lone 9:16 clip in a 3:4 frame is 25% bars
+whatever you do, and two 16:9 stacked is 15.6%. What remains is filled with a blurred, zoomed
+copy of the photo itself, padded identically into the base image *and* its HDR gain map so a
+filled photo keeps its HDR.
+
 ---
 
 ## Security model
@@ -1110,7 +1227,7 @@ Every request needs this launch's secret, in an `X-Tessera-Token` header or the 
 | --- | --- | --- |
 | GET | `/?token=<secret>` | Sets the `tessera_<PORT>` session cookie and redirects to `/`. A wrong secret gets the 403 page |
 | GET | `/` | Editor page |
-| GET | `/api/capabilities` | `{ app, version, install, canReveal, appleHdrHeic, proof }`. `appleHdrHeic`: whether ImageIO HDR HEIC writing is available. `proof`: SHA-256 hex of `tessera-proof:<secret>` |
+| GET | `/api/capabilities` | `{ app, version, install, canReveal, appleHdrHeic, autoPost, proof }`. `appleHdrHeic`: whether ImageIO HDR HEIC writing is available. `autoPost`: whether Apple's Vision framework is there. `proof`: SHA-256 hex of `tessera-proof:<secret>` |
 | GET | `/api/media` | Library list (public metadata) |
 | POST | `/api/media` | Multipart `files` → ingest; returns `{ items, errors }` |
 | DELETE | `/api/media/<id>` | Remove from library and disk |
@@ -1123,6 +1240,34 @@ Every request needs this launch's secret, in an `X-Tessera-Token` header or the 
 | POST | `/api/settings/pick-folder` | Show the native Finder folder picker (macOS) → `{ path, display }`, `path` is `null` when cancelled. The Mac app uses its own picker instead (`window.tesseraNative.pickFolder`) |
 | POST | `/api/reveal` | `{ file? }` → show an export in Finder, or open the export folder |
 | GET | `/api/update-check[?force=1]` | Latest GitHub release vs. this version (cached 6 h). Only called when the user opted in or clicked "Check now" |
+
+### Auto post
+
+One post is open at a time, held by the server rather than the browser, so a reload picks it up
+again. Everything below is a no-op or a 404 when nothing is open.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/auto/state` | `{ available, why, busy, editing, maxSlides, canPickFolder, post }`. `post` is `null` or the open post: its folder, shape, destination, slides (each with the render payload), and what was left out |
+| POST | `/api/auto/pick-folder` | Native folder picker, starting at `~/Pictures` → `{ path, display }` |
+| POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open |
+| GET | `/api/auto/job/<id>` | `{ status, progress, message }`, then `post` when done. One job at a time; a second gets 409 |
+| GET | `/api/auto/media/<id>/thumb.jpg` · `preview.jpg` · `proxy.mp4` | A photo out of the open post's library, whichever library the editor is pointed at. This is what the review strip is drawn from |
+| GET | `/api/auto/slide/<n>` | The slide as an editor document (`{ canvas, style, tiles, tree }`). **Asking for it points the editor at the post's library**, so `/api/media` and `/m/<id>/…` become the post's until `/api/auto/release` |
+| PUT | `/api/auto/slide/<n>` | `{ payload, state }` — keep an edit. `payload` is rendered, `state` is what reopening gives back |
+| DELETE | `/api/auto/slide/<n>` | Drop the edit; the planned arrangement comes back |
+| POST | `/api/auto/release` | Point the editor back at your own library |
+| POST | `/api/auto/out` | `{ out? }` — where the slides get written. With no `out`, shows the folder picker |
+| POST | `/api/auto/export` | `{ out? }` → `{ id }`. Writes every slide, using the saved edits |
+| POST | `/api/auto/reveal` | Show the destination folder in Finder |
+| POST | `/api/auto/close` | Close the post. Written slides and the post's library stay |
+| POST | `/api/auto/forget` | `{ folder }` — delete the library kept for a folder → `{ freed }`. The folder and any written slides stay |
+
+A post's library lives at `<data folder>/auto/<folder name slug>/`, separate from the one you
+curated by hand. The editor is pointed at it only between `GET /api/auto/slide/<n>` and
+`/api/auto/release`; the rest of the time your own library is the live one, which is why the
+review strip has its own media route. A page load calls `/api/auto/release` first, since a fresh
+browser has no slide open.
 
 The export payload (`collage`), with every value normalized to the canvas:
 
@@ -1164,6 +1309,16 @@ Tessera/
 │   ├── color.py          ICC transforms, LUT builders, BT.2446A, HLG math
 │   ├── gainmap.py        Apple gain map reader, Ultra HDR + Apple HDR writers
 │   ├── render.py         placement, masks, still + video compositor
+│   ├── layout.py         templates, auto layout, geometry -- the Python twin of layout.js
+│   ├── auto/             auto post: a folder in, a carousel out
+│   │   ├── analyse.py    Vision: labels, aesthetics, feature prints, faces; the scan cache
+│   │   ├── shape.py      what shape an arrangement of photos wants to be, uncropped
+│   │   ├── group.py      what belongs on a slide: subject first, then shape
+│   │   ├── plan.py       one slide's arrangement and tile rects
+│   │   ├── build.py      blurred fill, import, and writing a slide at full quality
+│   │   ├── pipeline.py   scan -> prepare -> render, and the per-post library
+│   │   ├── web.py        /api/auto: review, edit a slide, write the post
+│   │   └── cli.py        `tessera auto`
 │   ├── cli.py            the `tessera` command: first-run setup, run modes, port handling
 │   ├── settings.py       export folder, update-check choice, Finder picker
 │   ├── updates.py        optional check for a newer GitHub release
@@ -1174,6 +1329,7 @@ Tessera/
 │   ├── app.css
 │   └── js/
 │       ├── app.js        editor UI, state, history, dialogs, transport, Mac app bridge use
+│       ├── auto.js       the Auto post review strip and the edit-a-slide round trip
 │       └── layout.js     templates, auto layout, geometry (shared math)
 ├── macapp/               Tessera.app (see macapp/README.md)
 │   ├── shell/            Swift AppKit shell (main.swift), Info.plist template, build script
@@ -1233,7 +1389,10 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 | Failure cleanup | Export forced to fail mid-pipeline | No temp folders left in `workspace/cache` |
 | Layer reuse | 4K 16-bit layer for 5 s at 30 fps: input looping vs `loop` filter | System time 3.0 s → 0.1 s; HLG test export 4.2 s → 3.3 s |
 | Missing duration | MP4, WebM, raw `.h264` | 3.00 s, 3.00 s, 3.60 s (raw H.264 has no frame rate, so ffmpeg assumes 25 fps) |
-| Test suite | `pytest` | 184 tests pass locally; CI runs them on macOS and Ubuntu |
+| Layout parity | `layout.js` under node vs `collage/layout.py`, over every template for 1–10 tiles and a range of aspect ratios (`tests/test_layout_parity.py`) | Identical trees and rectangles |
+| Grouper vs planner | Every slide shape the grouper costs, re-measured on the arrangement the planner actually picks (`tests/test_auto_consistency.py`) | Within 0.02 on all 41 cases |
+| Auto post, end to end | 48 iPhone photos and clips from one folder, through the editor in Playwright: scan, review, edit a slide, save it back, write the post | 20 slides, all exactly 3:4, 11 collages, no console errors; the edited slide written from the edit |
+| Test suite | `pytest` | 282 tests pass locally; CI runs them on macOS and Ubuntu |
 
 **Mac app**
 
@@ -1247,6 +1406,10 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 
 - Homebrew on Intel Macs: Homebrew moved Intel to its lowest support tier in 2026 and no longer ships Intel bottles for FFmpeg and Python, so `brew install adityaseth777/tap/tessera` builds them from source there. Use the Mac app on Intel.
 - HEIC gain maps were tested with Apple-format files made by macOS ImageIO, since there were no iPhone photos on the test machine. The maker-note fallback (for older iPhone files) has only been tested with synthetic data.
+- Auto post needs macOS, because the grouping uses Apple's Vision framework. There is no fallback on other systems; the button is hidden and `tessera auto` says so.
+- Auto post opens one post at a time, and the post lives in the server, not the browser. Two Tessera windows on the same library share it.
+- While a slide of a post is open in the editor, the library panel shows the post's photos rather than your own. That is what lets you swap a photo in from the folder; your own library comes back when you save or discard.
+- A carousel is capped at 20 slides, Instagram's limit. A folder with more than will fit gets the 20 best; `--several-posts` splits it instead.
 - BT.2446 Method A puts HDR reference white at about 67% SDR signal, slightly darker than Apple's own SDR rendering of the same clip. That is how the standard behaves.
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).
 - Writing HDR HEIC needs macOS (ImageIO). Ultra HDR JPEG and every other format work without it.
