@@ -33,6 +33,12 @@ HERE = Path(__file__).resolve().parent
 BORROWED = {
     "pyobjc-core": ("pyobjc_framework_cocoa", "PyObjC is released under the MIT license; pyobjc-core's "
                     "wheel carries no license file, so this is the identical text from pyobjc-framework-Cocoa."),
+    "pyobjc-framework-coreml": ("pyobjc_framework_cocoa", "PyObjC is released under the MIT license; "
+                                "pyobjc-framework-CoreML's wheel carries no license file, so this is the "
+                                "identical text from pyobjc-framework-Cocoa."),
+    "pyobjc-framework-vision": ("pyobjc_framework_cocoa", "PyObjC is released under the MIT license; "
+                                "pyobjc-framework-Vision's wheel carries no license file, so this is the "
+                                "identical text from pyobjc-framework-Cocoa."),
 }
 
 # Libraries bundled inside wheels, listed in the index so they are easy to find.
