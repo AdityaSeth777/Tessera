@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from functools import lru_cache
 from fractions import Fraction
 from pathlib import Path
 
@@ -204,12 +205,39 @@ def _scan_duration(path: Path) -> float:
     return max(end, by_count)
 
 
+@lru_cache(maxsize=1)
+def decodable_audio() -> frozenset:
+    """Audio codecs this ffmpeg build can actually decode.
+
+    iPhones recording Spatial Audio write two audio tracks: `apple_apac`, which ffmpeg has no
+    decoder for, and a plain AAC fallback. ffmpeg picks the first one by default and fails, so
+    every such video has to be told which track to read."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-decoders"], capture_output=True, text=True).stdout
+    names = set()
+    for line in out.splitlines():
+        parts = line.split()
+        # " A....D aac   AAC (Advanced Audio Coding)" -> flags start with A for audio
+        if len(parts) >= 2 and parts[0].startswith("A") and parts[0].strip("A.DEFILSXZ") == "":
+            names.add(parts[1])
+    return frozenset(names)
+
+
+def audio_track(streams) -> int | None:
+    """Which audio track to read, counted among audio streams, or None if none can be decoded."""
+    usable = decodable_audio()
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    for i, s in enumerate(audio):
+        if not usable or s.get("codec_name") in usable:
+            return i
+    return None
+
+
 def probe_video(path: Path) -> dict:
     info = ffprobe(path)
     v = next((s for s in info["streams"] if s.get("codec_type") == "video"), None)
     if v is None:
         raise ValueError("No video stream found")
-    a = next((s for s in info["streams"] if s.get("codec_type") == "audio"), None)
+    track = audio_track(info["streams"])
     w, h = int(v["width"]), int(v["height"])
     sar = v.get("sample_aspect_ratio")
     if sar and sar not in ("0:1", "1:1", "N/A"):
@@ -235,7 +263,7 @@ def probe_video(path: Path) -> dict:
     return {
         "peak": _peak_luminance(path, v) if trc != "sdr" else None,
         "width": w, "height": h, "duration": duration, "fps": fps or 30.0,
-        "hasAudio": a is not None, "primaries": prim, "transfer": trc,
+        "hasAudio": track is not None, "audioTrack": track or 0, "primaries": prim, "transfer": trc,
         "matrix": matrix, "range": "pc" if v.get("color_range") == "pc" else "tv",
         "codec": v.get("codec_name"),
     }
@@ -278,7 +306,9 @@ def _make_proxy(meta: dict, out: Path):
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-movflags", "+faststart",
     ]
-    cmd += ["-c:a", "aac", "-b:a", "128k"] if meta["hasAudio"] else ["-an"]
+    # Map explicitly: the default pick can land on a track ffmpeg cannot decode (see decodable_audio).
+    cmd += (["-map", "0:v:0", "-map", f"0:a:{meta.get('audioTrack', 0)}", "-c:a", "aac", "-b:a", "128k"]
+            if meta["hasAudio"] else ["-map", "0:v:0", "-an"])
     subprocess.run(cmd + [str(out)], check=True, capture_output=True)
 
 

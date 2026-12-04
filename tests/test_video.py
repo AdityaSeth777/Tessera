@@ -124,3 +124,27 @@ def test_failed_export_leaves_no_temp_folders(tmp_path):
         render.render_video(payload, "mp4-h264", SIZE, {"durationMode": "custom", "customDuration": 1},
                             tmp_path / "fail.mp4", lambda p: None, tmp_path / "fail.log")
     assert not any(p.name.startswith("collage_") for p in media.CACHE_DIR.iterdir())
+
+
+# ---------------------------------------------------------------- audio track choice
+
+@needs_ffmpeg
+def test_ffmpeg_decoder_list_is_read():
+    decoders = media.decodable_audio()
+    assert "aac" in decoders and "pcm_s16le" in decoders
+    assert "h264" not in decoders  # video decoders must not leak into the audio list
+
+
+@pytest.mark.parametrize("codecs, want", [
+    (["apple_apac", "aac"], 1),   # iPhone Spatial Audio: the first track cannot be decoded
+    (["aac"], 0),
+    (["aac", "apple_apac"], 0),
+    ([], None),
+    (["apple_apac"], None),       # nothing usable: treat the video as silent rather than failing
+])
+def test_audio_track_skips_what_ffmpeg_cannot_decode(monkeypatch, codecs, want):
+    monkeypatch.setattr(media, "decodable_audio", lambda: frozenset({"aac", "pcm_s16le", "mp3"}))
+    streams = [{"codec_type": "video", "codec_name": "hevc"}]
+    streams += [{"codec_type": "audio", "codec_name": c} for c in codecs]
+    streams += [{"codec_type": "data", "codec_name": "unknown"}]
+    assert media.audio_track(streams) == want
