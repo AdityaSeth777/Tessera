@@ -338,7 +338,9 @@ def ingest(upload_path: Path, original_name: str) -> dict:
             img = open_image(src)
             meta.update(kind="image", width=img.width, height=img.height,
                         space=color.describe_space(img), wide=color.is_wide_gamut(img))
-            gm = gainmap.read_apple_gainmap(src) if ext in (".heic", ".heif", ".hif") else None
+            # iPhones put the same gain map in "_Original.jpg" exports as in the HEIC original.
+            gm = (gainmap.read_apple_gainmap(src)
+                  if ext in (".heic", ".heif", ".hif", ".jpg", ".jpeg") else None)
             if gm:
                 gimg, headroom = gm
                 gimg.save(d / "gainmap.png")

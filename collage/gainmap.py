@@ -113,9 +113,64 @@ def read_apple_gainmap(path: Path) -> tuple[Image.Image, float] | None:
 
     Any failure means "no HDR": the photo still imports as SDR."""
     try:
-        return _read_apple_gainmap(path)
+        got = _read_apple_gainmap(path)
     except Exception:
+        got = None
+    if got is None:
+        # pillow_heif only opens HEIC. iPhones also write the same gain map into "_Original.jpg"
+        # exports and into shared JPEGs, where ImageIO is the only way to reach it.
+        try:
+            got = _read_quartz_gainmap(path)
+        except Exception:
+            got = None
+    return got
+
+
+# ImageIO single-channel 8-bit ('L008'); anything else we leave to the HEIC reader.
+_L008 = 0x4C303038
+
+
+def _read_quartz_gainmap(path: Path) -> tuple[Image.Image, float] | None:
+    """Read Apple's gain map through ImageIO, which reaches JPEG as well as HEIC."""
+    import Quartz
+    from Foundation import NSURL
+
+    src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(str(path)), None)
+    if src is None:
         return None
+    info = None
+    for name in ("kCGImageAuxiliaryDataTypeHDRGainMap", "kCGImageAuxiliaryDataTypeISOGainMap"):
+        kind = getattr(Quartz, name, None)
+        if kind:
+            info = Quartz.CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kind)
+        if info:
+            break
+    if not info:
+        return None
+    info = dict(info)
+    desc = dict(info[Quartz.kCGImageAuxiliaryDataInfoDataDescription])
+    w, h = int(desc["Width"]), int(desc["Height"])
+    stride, fmt = int(desc["BytesPerRow"]), int(desc["PixelFormat"])
+    if fmt != _L008 or w <= 0 or h <= 0 or stride < w:
+        return None
+    raw = bytes(info[Quartz.kCGImageAuxiliaryDataInfoData])
+    if len(raw) < stride * h:
+        return None
+    gain = Image.fromarray(np.frombuffer(raw, np.uint8)[:stride * h].reshape(h, stride)[:, :w], "L")
+
+    base = Image.open(path)
+    gain = _best_orientation(gain, base)
+    if gain is None:
+        return None
+    exif = base.info.get("exif")
+    if exif:
+        gain.info["exif"] = exif
+        gain = ImageOps.exif_transpose(gain)
+    headroom = _xmp_headroom(Path(path).read_bytes())
+    if not headroom:
+        mk = _maker_note(base)
+        headroom = headroom_from_maker_note(mk) if mk else None
+    return gain, float(headroom or DEFAULT_HEADROOM)
 
 
 def _read_apple_gainmap(path: Path) -> tuple[Image.Image, float] | None:
@@ -264,7 +319,7 @@ def write_apple_heic(base: Image.Image, log2map: np.ndarray, out: Path, quality:
         info = {
             Quartz.kCGImageAuxiliaryDataInfoData: NSData.dataWithBytes_length_(gm.tobytes(), gm.nbytes),
             Quartz.kCGImageAuxiliaryDataInfoDataDescription: {
-                "Width": gw, "Height": gh, "BytesPerRow": gw, "PixelFormat": 1278226488,  # 'L008'
+                "Width": gw, "Height": gh, "BytesPerRow": gw, "PixelFormat": _L008,
             },
             Quartz.kCGImageAuxiliaryDataInfoMetadata: meta,
         }
