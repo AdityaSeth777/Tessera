@@ -17,7 +17,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, request, send_from_directory
 
-from .. import settings
+from .. import media, settings
 from . import DEFAULT_OUT, MAX_SLIDES, analyse, build, group, pipeline
 from .pipeline import Options
 
@@ -346,26 +346,41 @@ def close_post():
     return jsonify(_state())
 
 
+@bp.get("/libraries")
+def list_libraries():
+    """Every folder Tessera has kept something for, and what it is costing in disk space."""
+    return jsonify({"libraries": pipeline.libraries(),
+                    "open": str(_post["res"].library) if _post else None})
+
+
 @bp.post("/forget")
 def forget():
-    """Delete what Tessera kept for a folder. The folder and any slides written stay."""
+    """Delete what Tessera kept for a folder. The folder and any slides written stay.
+
+    Takes the library outright, or the folder it belongs to -- a library whose folder has since
+    been moved or deleted still has to be removable.
+    """
     global _post
     if _busy:
         abort(409, "Wait for the current job to finish.")
     body = request.get_json(silent=True) or {}
-    folder = Path(str(body.get("folder", ""))).expanduser()
-    if not folder.name:
-        abort(400)
-    # The open post knows where its library really is; only fall back to working it out from
-    # the folder name, which is what the command line does.
-    home = pipeline.library_for(folder)
-    if _post and _post["opts"].folder == folder:
-        home = _post["res"].library
+    if body.get("home"):
+        home = Path(str(body["home"]))
+        if home.parent != media.WORKSPACE / "auto" or not home.is_dir():
+            abort(400, "That isn't one of Tessera's libraries.")
+    else:
+        folder = Path(str(body.get("folder", ""))).expanduser()
+        if not folder.name:
+            abort(400, "Which folder?")
+        # The open post knows where its library really is; only fall back to working it out
+        # from the folder, which is what the command line does.
+        home = pipeline.library_for(folder)
+    if _post and _post["res"].library == home:
         _post = None
         pipeline.activate(None)
     freed = pipeline.library_size(home) if home.exists() else 0
     shutil.rmtree(home, ignore_errors=True)
-    return jsonify({"freed": freed, **_state()})
+    return jsonify({"freed": freed, "libraries": pipeline.libraries(), **_state()})
 
 
 def reset_for_tests():

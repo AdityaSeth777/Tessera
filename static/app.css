@@ -227,3 +227,12 @@ input[type=range] { accent-color: var(--accent); }
 .auto-thumb img { position: absolute; }
 .auto-out { font-weight: 400; }
 .auto-out code { font-size: 11px; color: var(--muted); margin-left: 4px; }
+.auto-kept { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.auto-kept-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px;
+  border-radius: 8px; background: var(--panel-2); }
+.auto-kept-row > div:first-child { flex: 1; min-width: 0; }
+/* A long path is clipped at the front, where the uninteresting part is. The <bdi> keeps the
+   characters in order; without it the right-to-left flow reverses them. */
+.auto-kept-row .auto-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  direction: rtl; text-align: left; }
+.auto-kept-row .auto-size { white-space: nowrap; }

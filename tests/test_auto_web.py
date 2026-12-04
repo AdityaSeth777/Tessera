@@ -45,9 +45,10 @@ def _import(tmp_path, name, size) -> dict:
 
 def _post(tmp_path, shapes=((900, 1200), (900, 1200))) -> dict:
     """A post of two slides, the first a collage of `shapes`, the second a single photo."""
-    home = tmp_path / "auto-lib"
     folder = tmp_path / "Trip"
     folder.mkdir()
+    home = pipeline.library_for(folder)
+    pipeline.remember_folder(home, folder)
     with pipeline._Library(home):
         metas = [_import(tmp_path, f"p{i}.png", s) for i, s in enumerate(shapes)]
         lone = _import(tmp_path, "lone.png", (1200, 900))
@@ -262,6 +263,52 @@ def test_forgetting_a_folder_removes_its_library_and_nothing_else(tmp_path, api)
     assert body["freed"] > 0 and body["post"] is None
     assert not home.exists()
     assert (folder / "a-photo.jpg").read_bytes() == b"the original"
+
+
+def test_two_folders_with_the_same_name_do_not_share_a_library(tmp_path):
+    """Named after the folder so it can be recognised, but keyed on the whole path -- sharing
+    would have one folder's post quietly overwriting the other's."""
+    a = pipeline.library_for(tmp_path / "one" / "Trip")
+    b = pipeline.library_for(tmp_path / "two" / "Trip")
+    assert a != b
+    assert a.name.startswith("trip-") and b.name.startswith("trip-")
+
+
+def test_the_kept_libraries_are_listed_with_what_they_cost(tmp_path, api):
+    post = _post(tmp_path)
+    libs = _json(api.get("/api/auto/libraries"))
+    assert libs["open"] == str(post["res"].library)
+    mine = [lib for lib in libs["libraries"] if lib["home"] == str(post["res"].library)]
+    assert len(mine) == 1
+    assert mine[0]["folder"] == str(post["opts"].folder)
+    assert mine[0]["name"] == "Trip"
+    assert mine[0]["bytes"] > 0 and mine[0]["missing"] is False
+
+
+def test_a_library_whose_folder_is_gone_is_listed_and_can_still_be_deleted(tmp_path, api):
+    post = _post(tmp_path)
+    home = post["res"].library
+    api.post("/api/auto/close")
+    post["opts"].folder.rmdir()
+    listed = _json(api.get("/api/auto/libraries"))["libraries"]
+    assert [lib["missing"] for lib in listed if lib["home"] == str(home)] == [True]
+    assert _json(api.post("/api/auto/forget", json={"home": str(home)}))["freed"] > 0
+    assert not home.exists()
+
+
+def test_forget_only_deletes_inside_tesseras_own_auto_folder(tmp_path, api):
+    _post(tmp_path)
+    outsider = tmp_path / "precious"
+    outsider.mkdir()
+    assert api.post("/api/auto/forget", json={"home": str(outsider)}).status_code == 400
+    assert outsider.exists()
+
+
+def test_forgetting_the_open_post_closes_it(tmp_path, api):
+    post = _post(tmp_path)
+    _json(api.post("/api/auto/forget", json={"home": str(post["res"].library)}))
+    assert _json(api.get("/api/auto/state"))["post"] is None
+    assert pipeline.ACTIVE is None
 
 
 def test_the_api_answers_in_json_not_html(api):

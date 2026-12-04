@@ -196,8 +196,10 @@ time and comes back when you finish. Nothing is written to disk until you click 
 slides**.
 
 Each post keeps its own photo library, under Tessera's data folder, so a scan never fills the
-library you curated by hand. `tessera auto <folder> --forget` deletes it; your photos and any
-slides already written stay.
+library you curated by hand. It is what lets you reopen a slide and change it without reading
+the whole folder again. **Folders Tessera is keeping something for** in the Auto post dialog
+lists them with what each costs and a Delete button; `tessera auto <folder> --forget` does the
+same from the terminal. Your photos and any slides already written stay either way.
 
 This needs macOS, because it uses Apple's Vision framework. Elsewhere the button is hidden and
 the command says so.
@@ -1248,6 +1250,7 @@ again. Everything below is a no-op or a 404 when nothing is open.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/api/auto/libraries` | `{ libraries, open }` — every folder a library is kept for: `{ home, folder, name, bytes, used, missing }`, newest first |
 | GET | `/api/auto/state` | `{ available, why, busy, editing, maxSlides, canPickFolder, post }`. `post` is `null` or the open post: its folder, shape, destination, slides (each with the render payload), and what was left out |
 | POST | `/api/auto/pick-folder` | Native folder picker, starting at `~/Pictures` → `{ path, display }` |
 | POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open |
@@ -1261,10 +1264,11 @@ again. Everything below is a no-op or a 404 when nothing is open.
 | POST | `/api/auto/export` | `{ out? }` → `{ id }`. Writes every slide, using the saved edits |
 | POST | `/api/auto/reveal` | Show the destination folder in Finder |
 | POST | `/api/auto/close` | Close the post. Written slides and the post's library stay |
-| POST | `/api/auto/forget` | `{ folder }` — delete the library kept for a folder → `{ freed }`. The folder and any written slides stay |
+| POST | `/api/auto/forget` | `{ home }` or `{ folder }` — delete a kept library → `{ freed, libraries }`. Taking `home` outright is what lets a library whose folder has since been moved or deleted still be removed; it must be inside Tessera's own `auto/` folder. The folder and any written slides stay |
 
-A post's library lives at `<data folder>/auto/<folder name slug>/`, separate from the one you
-curated by hand. The editor is pointed at it only between `GET /api/auto/slide/<n>` and
+A post's library lives at `<data folder>/auto/<folder name>-<8 hex of the full path>/`, separate
+from the one you curated by hand. The digest is what keeps two different folders both called
+`Trip` from sharing a library and overwriting each other's post. The editor is pointed at it only between `GET /api/auto/slide/<n>` and
 `/api/auto/release`; the rest of the time your own library is the live one, which is why the
 review strip has its own media route. A page load calls `/api/auto/release` first, since a fresh
 browser has no slide open.

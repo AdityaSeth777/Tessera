@@ -5,6 +5,8 @@ by hand never fills up with everything in a scan. The library is kept after the 
 thrown away: it is what lets you open a finished slide in the editor and change it.
 """
 
+import hashlib
+import json
 import re
 import shutil
 import tempfile
@@ -50,9 +52,40 @@ class Result:
 
 
 def library_for(folder: Path) -> Path:
-    """A library per source folder, beside Tessera's own, not inside your pictures."""
+    """A library per source folder, beside Tessera's own, not inside your pictures.
+
+    Named after the folder so it can be recognised, but ending in a digest of the whole path:
+    two folders both called "Trip" are not the same folder, and sharing a library would have
+    one quietly overwriting the other's post.
+    """
     slug = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-") or "folder"
-    return media.WORKSPACE / "auto" / slug
+    digest = hashlib.sha256(str(folder).encode()).hexdigest()[:8]
+    return media.WORKSPACE / "auto" / f"{slug}-{digest}"
+
+
+def remember_folder(home: Path, folder: Path) -> None:
+    """Record which folder a library belongs to, so it can be listed by name and deleted."""
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "source.json").write_text(json.dumps({"folder": str(folder), "used": time.time()}))
+
+
+def libraries() -> list[dict]:
+    """Every folder Tessera has kept something for, newest first."""
+    root = media.WORKSPACE / "auto"
+    out = []
+    for home in sorted(root.glob("*")) if root.is_dir() else []:
+        if not home.is_dir():
+            continue
+        try:
+            said = json.loads((home / "source.json").read_text())
+        except (OSError, ValueError):
+            said = {}
+        folder = said.get("folder") or ""
+        out.append({"home": str(home), "folder": folder,
+                    "name": Path(folder).name if folder else home.name,
+                    "missing": bool(folder) and not Path(folder).is_dir(),
+                    "bytes": library_size(home), "used": said.get("used", 0)})
+    return sorted(out, key=lambda lib: -lib["used"])
 
 
 def forget_media(home: Path) -> None:
@@ -129,6 +162,7 @@ def scan(opts: Options, progress=None) -> Result:
     say = progress or (lambda **_: None)
     started = time.time()
     res = Result(library=library_for(opts.folder))
+    remember_folder(res.library, opts.folder)
 
     found = analyse.find_media(opts.folder, opts.limit)
     say(stage="scan", total=len(found))
@@ -244,7 +278,6 @@ def finish(res: Result, opts: Options, progress=None) -> Result:
 
 def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
     """Write what each slide is made of, so it can be reopened and changed later."""
-    import json
     doc = {
         "version": 1,
         "library": str(res.library),

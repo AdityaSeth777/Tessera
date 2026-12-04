@@ -142,13 +142,61 @@ function setupView(st) {
     }
   }
 
+  const kept = h('div');
+  showKept(kept, (f) => { folder.value = f; });
+
   return h('div', {},
     h('div', { class: 'row' }, folder, pick),
     h('h3', {}, 'Slide shape'),
     h('p', { class: 'hint' }, 'Every slide in a carousel shares one shape, which is what lets Instagram keep the HDR.'),
     chips, tight, advanced,
     h('div', { class: 'modal-foot' }, go),
-    status);
+    status, kept);
+}
+
+// ---------------------------------------------------------------- what is kept on disk
+
+const mb = (bytes) => (bytes >= 1048576 * 999 ? `${(bytes / 1073741824).toFixed(1)} GB`
+  : `${Math.max(1, Math.round(bytes / 1048576))} MB`);
+
+/** The libraries Tessera is holding for folders you have sorted, and what they cost. */
+async function showKept(box, onPick, opened = false) {
+  const { h } = ctx;
+  const { libraries } = await api('GET', '/api/auto/libraries').catch(() => ({ libraries: [] }));
+  box.innerHTML = '';
+  if (!libraries.length) return;
+
+  const total = libraries.reduce((n, lib) => n + lib.bytes, 0);
+  const rows = libraries.map((lib) => h('div', { class: 'auto-kept-row' },
+    h('div', {},
+      h('b', {}, lib.name),
+      h('div', { class: 'hint auto-path' },
+        lib.missing ? 'that folder has gone' : h('bdi', {}, lib.folder))),
+    h('span', { class: 'hint auto-size' }, mb(lib.bytes)),
+    lib.missing ? null : h('button', {
+      class: 'ghost small', title: 'Put this folder in the box above',
+      onclick: () => onPick(lib.folder),
+    }, 'Sort again'),
+    h('button', {
+      class: 'ghost small', title: 'Delete what Tessera kept for this folder',
+      onclick: async (e) => {
+        e.target.disabled = true;
+        const r = await api('POST', '/api/auto/forget', { home: lib.home })
+          .catch((err) => { ctx.toast(String(err.message || err), true); });
+        if (r) {
+          ctx.toast(`Freed ${mb(r.freed)}`);
+          showKept(box, onPick, true);
+        }
+      },
+    }, 'Delete')));
+
+  box.append(h('details', { class: 'auto-advanced', open: opened },
+    h('summary', {}, `Folders Tessera is keeping something for (${libraries.length}, ${mb(total)})`),
+    h('p', { class: 'hint' },
+      'Sorting a folder keeps copies of its photos, so a slide can be reopened and changed '
+      + 'later without reading the whole folder again. Deleting one frees the space; your '
+      + 'photos and any slides already written stay where they are.'),
+    h('div', { class: 'auto-kept' }, rows)));
 }
 
 function check(label, onChange) {
@@ -171,6 +219,7 @@ async function watch(id, onTick) {
 
 function postView() {
   const { h } = ctx;
+  const n = post.slides.length;
   const collages = post.slides.filter((s) => s.members.length > 1).length;
   const edited = post.slides.filter((s) => s.edited).length;
   const strip = h('div', { class: 'auto-strip' },
@@ -192,7 +241,7 @@ function postView() {
       });
       status.innerHTML = '';
       status.append(h('div', { class: 'done-box' },
-        h('b', {}, `${post.slides.length} slides written in ${job.elapsed.toFixed(0)}s`),
+        h('b', {}, `${n} slide${n === 1 ? '' : 's'} written in ${job.elapsed.toFixed(0)}s`),
         h('p', { class: 'hint' }, 'Post them in filename order. Clips have no sound, so add music in Instagram.'),
         h('p', { class: 'hint' }, 'Saved to:'), h('code', {}, job.folderDisplay || job.folder),
         ctx.caps.canReveal ? h('div', { class: 'row' },
@@ -214,8 +263,8 @@ function postView() {
       h('div', {},
         h('b', {}, post.folderName),
         h('div', { class: 'hint' },
-          `${post.slides.length} slides · ${collages} collages · all ${ratioLabel(post.shape)}`
-          + (edited ? ` · ${edited} edited` : ''))),
+          `${n} slide${n === 1 ? '' : 's'} · ${collages} collage${collages === 1 ? '' : 's'}`
+          + ` · all ${ratioLabel(post.shape)}${edited ? ` · ${edited} edited` : ''}`)),
       h('button', {
         class: 'ghost small', onclick: async () => {
           await api('POST', '/api/auto/close');
