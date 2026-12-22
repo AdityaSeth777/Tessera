@@ -1126,9 +1126,11 @@ photo placed in a cell it cannot fill leaves a bar, so the question "which photo
 and the question "what shape is this slide" are the same question.
 
 **What shape an arrangement wants to be.** Side by side, aspect ratios add; stacked, their
-reciprocals add. Recursing over every way to split a set in two enumerates every guillotine
-arrangement of it, and with it every shape the set could make with no gaps at all
-(`shape.natural_trees`):
+reciprocals add. Trying every template `layout.templates()` offers, with the photos in every
+order, gives every arrangement the planner can build and the shape each makes with no gaps at all
+(`shape.natural_trees`). It asks the same templates the planner asks, on purpose: an earlier
+version enumerated every possible split by aspect algebra, found arrangements no template offers,
+and promised costs the planner could not reach:
 
 | Set | Arrangement | Natural shape |
 | --- | --- | --- |
@@ -1147,9 +1149,11 @@ The second term is not cosmetic. Four 9:16 clips fill a 3:4 canvas *exactly* —
 clip beside three slivers — which is the cheapest arrangement on fill alone and looks terrible.
 The same number is used by the grouper and by the planner (`shape.UNEVEN` is `plan.UNEVEN`);
 `tests/test_auto_consistency.py` fails if they drift on the groups it lists — one or two photos
-of each common shape, three landscapes, four portraits, four 9:16 clips, and a handful of mixes — because a grouper promising
-6% fill and a planner delivering 40% is a bug nothing else would catch. It does **not** list four
-4:3 landscapes, and that case does drift; see [Known limits](#known-limits).
+of each common shape, three and four landscapes, four portraits, four 9:16 or 16:9 clips, and a
+handful of mixes — because a grouper promising 6% fill and a planner delivering 40% is a bug
+nothing else would catch. It was exactly that bug for four 4:3 landscapes until that case was added.
+Both sides now draw on the same templates, so the list is a sample of one rule, not a hand-kept
+promise.
 
 **The order the decisions are made in** (`group.group_media`) matters more than any of the
 weights:
@@ -1431,7 +1435,6 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 - Auto post opens one post at a time, and the post lives in the server, not the browser. Two Tessera windows on the same library share it.
 - While a slide of a post is open in the editor, the library panel shows the post's photos rather than your own. That is what lets you swap a photo in from the folder; your own library comes back when you save or discard.
 - A carousel is capped at 20 slides, Instagram's limit. A folder with more than will fit gets the 20 best; `--several-posts` splits it instead.
-- Four 4:3 landscapes on one 3:4 slide: the grouper costs the slide at 0.392 and the planner can only reach 0.438, because the best split the grouper finds is not one `layout.templates()` offers, so the planner lays them out as a 2×2 of portrait cells that is about 40% blurred fill. The fill figure shown is the true one, but the grouper does still put four landscapes together (four near-identical 4:3 frames come out as one slide of four). Two landscapes render at about 10% fill and three at about 15%, and grouper and planner agree on both. `tests/test_auto_consistency.py` does not yet list the four-landscape case.
 - BT.2446 Method A puts HDR reference white at about 67% SDR signal, slightly darker than Apple's own SDR rendering of the same clip. That is how the standard behaves.
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).
 - Writing HDR HEIC needs macOS (ImageIO). Ultra HDR JPEG and every other format work without it.

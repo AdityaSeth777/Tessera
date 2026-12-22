@@ -56,6 +56,17 @@ def test_one_big_plus_two_beats_three_in_a_row():
     assert uneven > 0.5
 
 
+def test_four_landscapes_are_not_put_on_one_slide():
+    """Four 4:3 photos on a 3:4 slide render at about 40% blurred fill; two pairs are 10% each.
+
+    The grouper used to count a split of the four that the planner cannot build, so it promised
+    a cost it could not deliver and kept them together. Counting only what can be built makes
+    the pairs the cheaper answer."""
+    items = _items([(f"p{i}", LANDSCAPE, "table") for i in range(4)])
+    slides = group.group_media(items, 0.55, 24.0, (0.45, 0.35, 0.20), T, 1.2, 0.85)
+    assert sorted(len(s["members"]) for s in slides) == [2, 2]
+
+
 # ----------------------------------------------------------------- subject comes first
 
 def _items(specs, apart=0.9):
