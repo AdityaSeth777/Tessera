@@ -78,6 +78,44 @@ def misfit(option, aspect: float) -> float:
     return (1 - min(nat, aspect) / max(nat, aspect)) + UNEVEN * option["evenness"]
 
 
+def fill_in_layout(doc: dict, members) -> float:
+    """The share of the canvas that really ends up as blurred fill, in the arrangement rendered.
+
+    shape.fill_fraction() answers a different question: the fill of the best arrangement these
+    shapes could have. It searches every guillotine split by aspect algebra, while the planner
+    can only build what layout.templates() offers, so the two disagree whenever the best split
+    is not one of those templates -- four landscapes on a 3:4 slide report 6% and render 40%.
+    Anything shown to a person has to come from here instead.
+
+    `doc` is a plan or the editor payload built from one; both carry the canvas shape and the
+    tile rectangles, under different keys.
+
+    A tile edited to `cover` crops instead of filling, so it adds no blurred area. Zoom and pan
+    are not modelled: a zoomed tile is measured as if shown whole, so an edit that zooms in
+    reads as more fill than it has.
+    """
+    canvas = doc["canvas"]["aspect"] if "canvas" in doc else doc["aspect"]
+    ratio = canvas[0] / canvas[1]
+    if ratio <= 0:
+        return 0.0
+    aspect_of = {}
+    for m in members:                      # tiles carry pids before the import, media ids after
+        for key in (m.get("pid"), m.get("id")):
+            if key:
+                aspect_of[key] = m["aspect"]
+
+    W, H = 1.0, 1.0 / ratio
+    waste = 0.0
+    for tile in doc["tiles"]:
+        a = aspect_of.get(tile["mediaId"])
+        tw, th = tile["w"] * W, tile["h"] * H
+        if not a or tw <= 0 or th <= 0 or tile.get("fit") == "cover":
+            continue
+        pw, ph = (tw, tw / a) if a > tw / th else (th * a, th)
+        waste += tw * th - pw * ph
+    return waste / (W * H)
+
+
 def plan_slides(slides, target: float | None) -> list[dict]:
     """One plan per slide: canvas shape, and every tile's rect as a fraction of the canvas.
 
@@ -129,4 +167,4 @@ def _search_shape(per_slide) -> float:
     return best
 
 
-__all__ = ["plan_slides", "misfit", "STYLE", "PADDING", "shared_shape"]
+__all__ = ["plan_slides", "misfit", "fill_in_layout", "STYLE", "PADDING", "shared_shape"]

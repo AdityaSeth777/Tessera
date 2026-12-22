@@ -16,8 +16,7 @@ from pathlib import Path
 
 from .. import media, render
 from . import MAX_SLIDES, analyse, build, group
-from .plan import plan_slides
-from .shape import fill_fraction
+from .plan import fill_in_layout, plan_slides
 
 
 @dataclass
@@ -260,9 +259,10 @@ def render_all(res: Result, opts: Options, progress=None, payloads=None) -> Resu
         build.clear_old_slides(out_dir)
         say(stage="render", total=len(res.slides))
         for i, (slide, plan) in enumerate(zip(res.slides, res.plans), 1):
+            payload = (payloads or {}).get(i)
             info = build.render_slide(slide, plan, out_dir, i, res.library / "cache",
-                                      opts.video_width, (payloads or {}).get(i))
-            info["fill"] = fill_fraction([m["aspect"] for m in slide["members"]], res.shape)
+                                      opts.video_width, payload)
+            info["fill"] = fill_in_layout(payload or plan, slide["members"])
             info["index"] = i
             res.rendered.append(info)
             say(stage="render", n=i, total=len(res.slides), file=info["file"].name,
@@ -286,7 +286,7 @@ def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
             "index": i,
             "kind": s["kind"],
             "about": group.describe(s),
-            "fill": round(fill_fraction([m["aspect"] for m in s["members"]], res.shape), 4),
+            "fill": round(fill_in_layout((payloads or {}).get(i) or p, s["members"]), 4),
             "members": [{"id": m.get("id"), "name": m["path"].name, "aspect": m["aspect"]}
                         for m in s["members"]],
             "payload": (payloads or {}).get(i) or build.payload_for(p),

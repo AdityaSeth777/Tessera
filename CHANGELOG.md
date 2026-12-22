@@ -4,6 +4,13 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-22
+
+### Fixed
+- **Auto post reported the wrong fill.** The percentage in the terminal and in `slides.json` was the fill of the best arrangement a slide's photos could have, not the one actually drawn. Four 4:3 landscapes on a 3:4 slide said 6% and rendered at 40%. It is now measured from the rendered tiles. For an edited slide it is read from the edited tiles, though zoom and pan are not modelled.
+- **Auto post put four landscapes on one slide that rendered mostly as blur.** The grouper counted arrangements the planner cannot build, so four 4:3 photos on a 3:4 slide were costed at 0.392 but could only reach 0.438, about 40% blurred fill. The grouper now counts only what the planner can build, and four landscapes come out as two pairs at about 10% each. Groups of two and three landscapes are unchanged.
+- **Burst frames could both reach the post.** Two frames of one burst, a hair apart in zoom, measured 0.0236 apart against a duplicate cutoff of 0.02. The cutoff is now 0.035. It is based on one folder; the nearest pair of genuinely different shots there was 0.0604.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

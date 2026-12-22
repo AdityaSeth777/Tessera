@@ -185,7 +185,7 @@ the same toy car stay together even when splitting them would fill a slide bette
 | Shape | One shape for the whole carousel, which is what lets Instagram keep the HDR. 3:4 by default; `--shape auto` picks what suits the folder |
 | Size | Photos at the largest size that enlarges nothing; clips capped at 1080p |
 | Clips | Grouped only with other clips, and muted — add music when you post |
-| Left out | Screenshots, scans and receipts, and the second copy of the same shot. `--keep-junk`, `--keep-duplicates` keep them |
+| Left out | Screenshots, scans and receipts, and the second copy of the same shot — including the frames of one burst, which differ by a hair of zoom. The weaker of the two is left out and the better one kept. `--keep-junk`, `--keep-duplicates` keep them |
 | Your folder | Only read. Files are copied, never moved, and nothing in it is changed |
 
 **Changing a slide before it is written.** The review strip shows the real slides, not a sketch.
@@ -1126,9 +1126,11 @@ photo placed in a cell it cannot fill leaves a bar, so the question "which photo
 and the question "what shape is this slide" are the same question.
 
 **What shape an arrangement wants to be.** Side by side, aspect ratios add; stacked, their
-reciprocals add. Recursing over every way to split a set in two enumerates every guillotine
-arrangement of it, and with it every shape the set could make with no gaps at all
-(`shape.natural_trees`):
+reciprocals add. Trying every template `layout.templates()` offers, with the photos in every
+order, gives every arrangement the planner can build and the shape each makes with no gaps at all
+(`shape.natural_trees`). It asks the same templates the planner asks, on purpose: an earlier
+version enumerated every possible split by aspect algebra, found arrangements no template offers,
+and promised costs the planner could not reach:
 
 | Set | Arrangement | Natural shape |
 | --- | --- | --- |
@@ -1146,8 +1148,12 @@ cost = (1 − min(natural, target) / max(natural, target)) + 0.35 × unevenness(
 The second term is not cosmetic. Four 9:16 clips fill a 3:4 canvas *exactly* — one full-height
 clip beside three slivers — which is the cheapest arrangement on fill alone and looks terrible.
 The same number is used by the grouper and by the planner (`shape.UNEVEN` is `plan.UNEVEN`);
-`tests/test_auto_consistency.py` fails if they ever drift, because a grouper promising 6% fill
-and a planner delivering 40% is a bug nothing else would catch.
+`tests/test_auto_consistency.py` fails if they drift on the groups it lists — one or two photos
+of each common shape, three and four landscapes, four portraits, four 9:16 or 16:9 clips, and a
+handful of mixes — because a grouper promising 6% fill and a planner delivering 40% is a bug
+nothing else would catch. It was exactly that bug for four 4:3 landscapes until that case was added.
+Both sides now draw on the same templates, so the list is a sample of one rule, not a hand-kept
+promise.
 
 **The order the decisions are made in** (`group.group_media`) matters more than any of the
 weights:
@@ -1171,6 +1177,21 @@ joining actually reduces the total bar area.
 whatever you do, and two 16:9 stacked is 15.6%. What remains is filled with a blurred, zoomed
 copy of the photo itself, padded identically into the base image *and* its HDR gain map so a
 filled photo keeps its HDR.
+
+**The fill figure is measured on the slide as rendered.** The terminal's `% fill` column and the
+`fill` written to `slides.json` use `plan.fill_in_layout()`, which adds up the blurred area from
+the tile rectangles that are actually drawn. (The review screen does not show a fill figure.)
+`shape.fill_fraction()` answers a different question — the fill of the *best* arrangement those
+shapes could have — and is only used to decide what goes on a slide. The two differ whenever the
+best arrangement is one the planner cannot build, and a figure taken from the second would say 6%
+for a slide that renders at 40%. For a slide you edited, the figure is read from the edited
+tiles: a tile set to *cover* counts as no fill, but zoom and pan are not modelled, so an edit that
+zooms in reads as more fill than it has.
+
+**Near-duplicates.** Two photos count as the same shot when their Vision fingerprints are closer
+than `group.DUPLICATE` (0.035). That number comes from one folder: two frames of a burst measured
+0.0236 apart, and the nearest pair that were genuinely different shots sat at 0.0604. Treat it as
+a starting point. Only the carousel is affected; nothing is removed from the folder.
 
 ---
 

@@ -11,8 +11,11 @@ call from inside a search, and testable without a photo library.
 
 import math
 from functools import lru_cache
+from itertools import permutations
 
 import numpy as np
+
+from .. import layout
 
 MAX_TILES = 4      # most photos on one collage slide
 FREE_FILL = 0.10   # fill this small reads as a deliberate margin, not as a mistake
@@ -28,23 +31,31 @@ UNEVEN = 0.35
 def natural_trees(aspects: tuple) -> frozenset:
     """Every arrangement these photos fill with nothing cropped, as (canvas shape, tile shares).
 
-    Tessera lays a collage out as a tree: photos side by side add their aspects, photos stacked
-    add their reciprocals. Four 3:4 portraits in a 2x2, for instance, come out at exactly 3:4.
-    The shares say how much of the slide each photo gets, which is what separates a tidy 2x2 from
-    one big photo with three slivers beside it -- both can hit the same canvas shape.
+    Only arrangements the planner can actually build: layout.templates(n), in every order the
+    photos can take, with sizes set the same way the planner sets them. Tessera lays a collage
+    out as a tree -- photos side by side add their aspects, photos stacked add their reciprocals
+    -- and four 3:4 portraits in a 2x2, for instance, come out at exactly 3:4. The shares say how
+    much of the slide each photo gets, which is what separates a tidy 2x2 from one big photo with
+    three slivers beside it: both can hit the same canvas shape.
+
+    This used to enumerate every guillotine split by aspect algebra alone. That finds
+    arrangements no template offers -- for four 4:3 landscapes, one beside a column of two
+    stacked with the fourth -- so the grouper promised a cost the planner could not reach, and
+    put four landscapes on a slide that rendered at about 40% blurred fill. Asking the same
+    templates the planner asks keeps the promise honest.
     """
-    if len(aspects) == 1:
+    n = len(aspects)
+    if n == 1:
         return frozenset({(aspects[0], (1.0,))})
+    orders = list(permutations(range(n))) if n <= 5 else [tuple(range(n))]
     out = set()
-    for mask in range(1, (1 << len(aspects)) - 1):
-        left = tuple(a for i, a in enumerate(aspects) if mask >> i & 1)
-        right = tuple(a for i, a in enumerate(aspects) if not mask >> i & 1)
-        for la, lshare in natural_trees(left):
-            for ra, rshare in natural_trees(right):
-                def joined(f, ls=lshare, rs=rshare):
-                    return tuple(sorted([x * f for x in ls] + [x * (1 - f) for x in rs]))
-                out.add((la + ra, joined(la / (la + ra))))                      # side by side
-                out.add((1.0 / (1.0 / la + 1.0 / ra), joined(ra / (la + ra))))  # stacked
+    for tpl in layout.templates(n):
+        for order in orders:
+            tree = layout.relabel(tpl, list(order))
+            nat = layout.fit_sizes(tree, lambda i: aspects[i])
+            if not (nat and nat > 0 and nat == nat and nat != float("inf")):
+                continue
+            out.add((round(nat, 9), tuple(round(a, 9) for a in sorted(layout.leaf_areas(tree)))))
     return frozenset(out)
 
 

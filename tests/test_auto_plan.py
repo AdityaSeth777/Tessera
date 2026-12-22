@@ -76,3 +76,43 @@ def test_a_searched_shape_stays_within_what_instagram_accepts():
 def test_matted_says_whether_fill_will_show():
     assert _plan(0.75)["matted"] is False
     assert _plan(0.5625)["matted"] is True
+
+
+def test_reported_fill_is_what_the_tiles_actually_leave_not_the_best_possible():
+    """An edited slide can be laid out far worse than the best arrangement of its photos.
+
+    Two landscapes could share a 3:4 slide at about 10% fill, stacked. Put each in its own tall
+    half-width column and most of each column is fill. The figure has to say so, which it can
+    only do by reading the tiles; the best arrangement of these shapes is still 10%.
+    """
+    s = _slide(4 / 3, 4 / 3)
+    columns = {"canvas": {"aspect": [T, 1]},
+               "tiles": [{"mediaId": "m0", "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0},
+                         {"mediaId": "m1", "x": 0.5, "y": 0.0, "w": 0.5, "h": 1.0}]}
+    assert shape.fill_fraction([4 / 3, 4 / 3], T) < 0.12
+    assert planner.fill_in_layout(columns, s["members"]) > 0.5
+
+
+def test_fill_in_layout_is_zero_when_every_tile_matches_its_photo():
+    s = _slide(*[0.75] * 4)                      # four portraits tile a 3:4 slide exactly
+    p = planner.plan_slides([s], T)[0]
+    assert planner.fill_in_layout(p, s["members"]) == pytest.approx(0.0, abs=0.02)
+
+
+def test_fill_in_layout_reads_an_edited_payload_too():
+    """After an edit the figure has to come from the payload, not the original plan."""
+    s = _slide(4 / 3)
+    p = planner.plan_slides([s], T)[0]
+    payload = {"canvas": {"aspect": [T, 1]}, "tiles": p["tiles"]}
+    assert planner.fill_in_layout(payload, s["members"]) == pytest.approx(
+        planner.fill_in_layout(p, s["members"]), abs=1e-9)
+
+
+def test_a_tile_edited_to_cover_adds_no_blurred_fill():
+    """Cover crops rather than fills, so measuring it as contain would invent 40% of fill."""
+    s = _slide(4 / 3)
+    p = planner.plan_slides([s], T)[0]
+    assert planner.fill_in_layout(p, s["members"]) > 0.35
+    covered = {"canvas": {"aspect": [T, 1]},
+               "tiles": [dict(t, fit="cover") for t in p["tiles"]]}
+    assert planner.fill_in_layout(covered, s["members"]) == 0.0

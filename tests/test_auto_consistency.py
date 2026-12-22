@@ -22,7 +22,9 @@ def _groups():
         out.append([a])
         out.append([a, a])
     out += [[0.75, 0.75, 0.75, 0.75], [4 / 3, 0.75, 0.75], [4 / 3] * 3, [0.5625] * 4,
-            [16 / 9, 16 / 9], [0.75, 4 / 3], [0.5625, 16 / 9], [1.91, 0.75, 0.75]]
+            [16 / 9, 16 / 9], [0.75, 4 / 3], [0.5625, 16 / 9], [1.91, 0.75, 0.75],
+            # four landscapes used to disagree: the grouper counted a split the planner cannot build
+            [4 / 3] * 4, [4 / 3, 4 / 3, 0.75, 0.75], [16 / 9] * 4]
     return out
 
 
