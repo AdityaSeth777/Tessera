@@ -185,7 +185,7 @@ the same toy car stay together even when splitting them would fill a slide bette
 | Shape | One shape for the whole carousel, which is what lets Instagram keep the HDR. 3:4 by default; `--shape auto` picks what suits the folder |
 | Size | Photos at the largest size that enlarges nothing; clips capped at 1080p |
 | Clips | Grouped only with other clips, and muted — add music when you post |
-| Left out | Screenshots, scans and receipts, and the second copy of the same shot. `--keep-junk`, `--keep-duplicates` keep them |
+| Left out | Screenshots, scans and receipts, and the second copy of the same shot — including the frames of one burst, which differ by a hair of zoom. The weaker of the two is left out and the better one kept. `--keep-junk`, `--keep-duplicates` keep them |
 | Your folder | Only read. Files are copied, never moved, and nothing in it is changed |
 
 **Changing a slide before it is written.** The review strip shows the real slides, not a sketch.
@@ -1146,8 +1146,10 @@ cost = (1 − min(natural, target) / max(natural, target)) + 0.35 × unevenness(
 The second term is not cosmetic. Four 9:16 clips fill a 3:4 canvas *exactly* — one full-height
 clip beside three slivers — which is the cheapest arrangement on fill alone and looks terrible.
 The same number is used by the grouper and by the planner (`shape.UNEVEN` is `plan.UNEVEN`);
-`tests/test_auto_consistency.py` fails if they ever drift, because a grouper promising 6% fill
-and a planner delivering 40% is a bug nothing else would catch.
+`tests/test_auto_consistency.py` fails if they drift on the groups it lists — one or two photos
+of each common shape, three landscapes, four portraits, four 9:16 clips, and a handful of mixes — because a grouper promising
+6% fill and a planner delivering 40% is a bug nothing else would catch. It does **not** list four
+4:3 landscapes, and that case does drift; see [Known limits](#known-limits).
 
 **The order the decisions are made in** (`group.group_media`) matters more than any of the
 weights:
@@ -1171,6 +1173,20 @@ joining actually reduces the total bar area.
 whatever you do, and two 16:9 stacked is 15.6%. What remains is filled with a blurred, zoomed
 copy of the photo itself, padded identically into the base image *and* its HDR gain map so a
 filled photo keeps its HDR.
+
+**The fill figure you are shown is measured on the slide as rendered.** The terminal's `% fill`
+column, the review screen and `slides.json` all use `plan.fill_in_layout()`, which adds up the
+blurred area from the tile rectangles that are actually drawn. `shape.fill_fraction()` answers a
+different question — the fill of the *best* arrangement those shapes could have — and is only used
+to decide what goes on a slide. The two differ whenever the best arrangement is one the planner
+cannot build, and a figure taken from the second would say 6% for a slide that renders at 40%. It
+reads an edited slide's payload as readily as the original plan, so the number stays right after
+you change a slide in the editor.
+
+**Near-duplicates.** Two photos count as the same shot when their Vision fingerprints are closer
+than `group.DUPLICATE` (0.035). That number comes from one folder: two frames of a burst measured
+0.0236 apart, and the nearest pair that were genuinely different shots sat at 0.0604. Treat it as
+a starting point. Only the carousel is affected; nothing is removed from the folder.
 
 ---
 
@@ -1414,6 +1430,7 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 - Auto post opens one post at a time, and the post lives in the server, not the browser. Two Tessera windows on the same library share it.
 - While a slide of a post is open in the editor, the library panel shows the post's photos rather than your own. That is what lets you swap a photo in from the folder; your own library comes back when you save or discard.
 - A carousel is capped at 20 slides, Instagram's limit. A folder with more than will fit gets the 20 best; `--several-posts` splits it instead.
+- Four 4:3 landscapes on one 3:4 slide: the grouper costs the slide at 0.392 and the planner can only reach 0.438, because the best split the grouper finds is not one `layout.templates()` offers, so the planner lays them out as a 2×2 of portrait cells that is about 40% blurred fill. The fill figure shown is the true one, but the grouper can still put four landscapes together. Two of them, or three, are fine. `tests/test_auto_consistency.py` does not yet list this case.
 - BT.2446 Method A puts HDR reference white at about 67% SDR signal, slightly darker than Apple's own SDR rendering of the same clip. That is how the standard behaves.
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).
 - Writing HDR HEIC needs macOS (ImageIO). Ultra HDR JPEG and every other format work without it.
