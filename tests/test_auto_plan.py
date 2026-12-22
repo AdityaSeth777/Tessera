@@ -76,3 +76,31 @@ def test_a_searched_shape_stays_within_what_instagram_accepts():
 def test_matted_says_whether_fill_will_show():
     assert _plan(0.75)["matted"] is False
     assert _plan(0.5625)["matted"] is True
+
+
+def test_reported_fill_is_the_arrangement_rendered_not_the_best_one():
+    """Four landscapes on a 3:4 slide: the best split is 6%, the one buildable here is 40%.
+
+    shape.fill_fraction() searches every guillotine split by aspect algebra and finds one photo
+    beside a column of two, stacked with the fourth (natural 0.8). layout.templates() cannot
+    offer that, so the slide renders as a 2x2 of portrait cells holding landscape photos.
+    """
+    s = _slide(*[4 / 3] * 4)
+    p = planner.plan_slides([s], T)[0]
+    assert shape.fill_fraction([4 / 3] * 4, T) < 0.10
+    assert planner.fill_in_layout(p, s["members"]) > 0.35
+
+
+def test_fill_in_layout_is_zero_when_every_tile_matches_its_photo():
+    s = _slide(*[0.75] * 4)                      # four portraits tile a 3:4 slide exactly
+    p = planner.plan_slides([s], T)[0]
+    assert planner.fill_in_layout(p, s["members"]) == pytest.approx(0.0, abs=0.02)
+
+
+def test_fill_in_layout_reads_an_edited_payload_too():
+    """After an edit the figure has to come from the payload, not the original plan."""
+    s = _slide(4 / 3)
+    p = planner.plan_slides([s], T)[0]
+    payload = {"canvas": {"aspect": [T, 1]}, "tiles": p["tiles"]}
+    assert planner.fill_in_layout(payload, s["members"]) == pytest.approx(
+        planner.fill_in_layout(p, s["members"]), abs=1e-9)

@@ -124,9 +124,9 @@ def main(argv=None) -> int:
     collages = sum(1 for s in res.slides if len(s["members"]) > 1)
     print(f"\n  {len(res.slides)} slides ({collages} collages, {len(res.slides) - collages} single)"
           f" at {res.shape:.3f}:1")
-    from .shape import fill_fraction
-    for i, s in enumerate(res.slides, 1):
-        fill = fill_fraction([m["aspect"] for m in s["members"]], res.shape)
+    from .plan import fill_in_layout
+    for i, (s, p) in enumerate(zip(res.slides, res.plans), 1):
+        fill = fill_in_layout(p, s["members"])
         what = f"{len(s['members'])} {s['kind']}{'s' if len(s['members']) > 1 else ''}"
         print(f"   {i:2}. {what:10} {fill * 100:3.0f}% fill  {group.describe(s)}")
         for m in s["members"]:

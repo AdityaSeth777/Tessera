@@ -146,3 +146,33 @@ def test_near_duplicates_of_different_kinds_are_both_kept():
     items[1]["kind"] = "video"
     kept, twins = group.drop_duplicates(items)
     assert len(kept) == 2 and twins == []
+
+
+def test_a_burst_frame_just_over_the_old_cutoff_is_still_a_duplicate():
+    """Two frames of one burst measured 0.0236 apart and both reached the post."""
+    items = _items([("keep", PORTRAIT, "one"), ("burst", PORTRAIT, "one")])
+    v = items[0]["vector"]
+    off = np.zeros_like(v)
+    off[1] = 1.0
+    off -= v * (v @ off)                                   # a direction square to the first
+    off /= np.linalg.norm(off)
+    items[1]["vector"] = v * np.cos(0.2187) + off * np.sin(0.2187)
+    items[0]["aesthetics"], items[1]["aesthetics"] = 0.8, 0.2
+    assert float(1.0 - items[0]["vector"] @ items[1]["vector"]) == pytest.approx(0.0236, abs=5e-4)
+    kept, twins = group.drop_duplicates(items)
+    assert [k["name"] for k in kept] == ["keep"]
+    assert twins == [("burst", "keep")]
+
+
+def test_genuinely_different_shots_of_one_scene_both_survive():
+    """The nearest non-duplicate pair in the same folder sat at 0.0604."""
+    items = _items([("a", PORTRAIT, "one"), ("b", PORTRAIT, "one")])
+    v = items[0]["vector"]
+    off = np.zeros_like(v)
+    off[1] = 1.0
+    off -= v * (v @ off)
+    off /= np.linalg.norm(off)
+    items[1]["vector"] = v * np.cos(0.3506) + off * np.sin(0.3506)
+    assert float(1.0 - items[0]["vector"] @ items[1]["vector"]) == pytest.approx(0.0604, abs=5e-4)
+    kept, twins = group.drop_duplicates(items)
+    assert len(kept) == 2 and twins == []

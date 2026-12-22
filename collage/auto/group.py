@@ -17,7 +17,12 @@ import numpy as np
 from .shape import MAX_TILES, partitions, shape_cost, waste_of
 
 REACH = 0.85       # how far from a slide's subject to look when only fill would fix its shape
-DUPLICATE = 0.02   # fingerprint distance below which two files are the same shot
+DUPLICATE = 0.035
+#   Fingerprint distance below which two files are the same shot. 0.02 was too tight: two frames
+#   of one burst, a hair apart in zoom and sharing a capture second, measured 0.0236 and both
+#   went into the post. In that folder the nearest genuinely different pair sat at 0.0604, so
+#   this leaves roughly as much room below as above. Measured on one folder, so treat it as a
+#   starting point rather than a settled number.
 
 
 def label_distance(items: list[dict]) -> np.ndarray:
