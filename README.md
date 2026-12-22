@@ -1174,14 +1174,15 @@ whatever you do, and two 16:9 stacked is 15.6%. What remains is filled with a bl
 copy of the photo itself, padded identically into the base image *and* its HDR gain map so a
 filled photo keeps its HDR.
 
-**The fill figure you are shown is measured on the slide as rendered.** The terminal's `% fill`
-column, the review screen and `slides.json` all use `plan.fill_in_layout()`, which adds up the
-blurred area from the tile rectangles that are actually drawn. `shape.fill_fraction()` answers a
-different question — the fill of the *best* arrangement those shapes could have — and is only used
-to decide what goes on a slide. The two differ whenever the best arrangement is one the planner
-cannot build, and a figure taken from the second would say 6% for a slide that renders at 40%. It
-reads an edited slide's payload as readily as the original plan, so the number stays right after
-you change a slide in the editor.
+**The fill figure is measured on the slide as rendered.** The terminal's `% fill` column and the
+`fill` written to `slides.json` use `plan.fill_in_layout()`, which adds up the blurred area from
+the tile rectangles that are actually drawn. (The review screen does not show a fill figure.)
+`shape.fill_fraction()` answers a different question — the fill of the *best* arrangement those
+shapes could have — and is only used to decide what goes on a slide. The two differ whenever the
+best arrangement is one the planner cannot build, and a figure taken from the second would say 6%
+for a slide that renders at 40%. For a slide you edited, the figure is read from the edited
+tiles: a tile set to *cover* counts as no fill, but zoom and pan are not modelled, so an edit that
+zooms in reads as more fill than it has.
 
 **Near-duplicates.** Two photos count as the same shot when their Vision fingerprints are closer
 than `group.DUPLICATE` (0.035). That number comes from one folder: two frames of a burst measured
@@ -1430,7 +1431,7 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 - Auto post opens one post at a time, and the post lives in the server, not the browser. Two Tessera windows on the same library share it.
 - While a slide of a post is open in the editor, the library panel shows the post's photos rather than your own. That is what lets you swap a photo in from the folder; your own library comes back when you save or discard.
 - A carousel is capped at 20 slides, Instagram's limit. A folder with more than will fit gets the 20 best; `--several-posts` splits it instead.
-- Four 4:3 landscapes on one 3:4 slide: the grouper costs the slide at 0.392 and the planner can only reach 0.438, because the best split the grouper finds is not one `layout.templates()` offers, so the planner lays them out as a 2×2 of portrait cells that is about 40% blurred fill. The fill figure shown is the true one, but the grouper can still put four landscapes together. Two of them, or three, are fine. `tests/test_auto_consistency.py` does not yet list this case.
+- Four 4:3 landscapes on one 3:4 slide: the grouper costs the slide at 0.392 and the planner can only reach 0.438, because the best split the grouper finds is not one `layout.templates()` offers, so the planner lays them out as a 2×2 of portrait cells that is about 40% blurred fill. The fill figure shown is the true one, but the grouper does still put four landscapes together (four near-identical 4:3 frames come out as one slide of four). Two landscapes render at about 10% fill and three at about 15%, and grouper and planner agree on both. `tests/test_auto_consistency.py` does not yet list the four-landscape case.
 - BT.2446 Method A puts HDR reference white at about 67% SDR signal, slightly darker than Apple's own SDR rendering of the same clip. That is how the standard behaves.
 - Editor previews of videos are SDR proxies. HDR shows only in exports (and in HDR photo previews on HDR screens).
 - Writing HDR HEIC needs macOS (ImageIO). Ultra HDR JPEG and every other format work without it.

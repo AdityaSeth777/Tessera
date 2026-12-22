@@ -5,7 +5,7 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
-- **Auto post reported the wrong fill.** The percentage in the terminal, the review screen and `slides.json` was the fill of the best arrangement a slide's photos could have, not the one actually drawn. Four 4:3 landscapes on a 3:4 slide said 6% and rendered at 40%. It is now measured from the rendered tiles, and stays right after you edit a slide.
+- **Auto post reported the wrong fill.** The percentage in the terminal and in `slides.json` was the fill of the best arrangement a slide's photos could have, not the one actually drawn. Four 4:3 landscapes on a 3:4 slide said 6% and rendered at 40%. It is now measured from the rendered tiles. For an edited slide it is read from the edited tiles, though zoom and pan are not modelled.
 - **Burst frames could both reach the post.** Two frames of one burst, a hair apart in zoom, measured 0.0236 apart against a duplicate cutoff of 0.02. The cutoff is now 0.035. It is based on one folder; the nearest pair of genuinely different shots there was 0.0604.
 
 ### Known issue

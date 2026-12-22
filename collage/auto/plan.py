@@ -89,6 +89,10 @@ def fill_in_layout(doc: dict, members) -> float:
 
     `doc` is a plan or the editor payload built from one; both carry the canvas shape and the
     tile rectangles, under different keys.
+
+    A tile edited to `cover` crops instead of filling, so it adds no blurred area. Zoom and pan
+    are not modelled: a zoomed tile is measured as if shown whole, so an edit that zooms in
+    reads as more fill than it has.
     """
     canvas = doc["canvas"]["aspect"] if "canvas" in doc else doc["aspect"]
     ratio = canvas[0] / canvas[1]
@@ -105,7 +109,7 @@ def fill_in_layout(doc: dict, members) -> float:
     for tile in doc["tiles"]:
         a = aspect_of.get(tile["mediaId"])
         tw, th = tile["w"] * W, tile["h"] * H
-        if not a or tw <= 0 or th <= 0:
+        if not a or tw <= 0 or th <= 0 or tile.get("fit") == "cover":
             continue
         pw, ph = (tw, tw / a) if a > tw / th else (th * a, th)
         waste += tw * th - pw * ph

@@ -104,3 +104,13 @@ def test_fill_in_layout_reads_an_edited_payload_too():
     payload = {"canvas": {"aspect": [T, 1]}, "tiles": p["tiles"]}
     assert planner.fill_in_layout(payload, s["members"]) == pytest.approx(
         planner.fill_in_layout(p, s["members"]), abs=1e-9)
+
+
+def test_a_tile_edited_to_cover_adds_no_blurred_fill():
+    """Cover crops rather than fills, so measuring it as contain would invent 40% of fill."""
+    s = _slide(4 / 3)
+    p = planner.plan_slides([s], T)[0]
+    assert planner.fill_in_layout(p, s["members"]) > 0.35
+    covered = {"canvas": {"aspect": [T, 1]},
+               "tiles": [dict(t, fit="cover") for t in p["tiles"]]}
+    assert planner.fill_in_layout(covered, s["members"]) == 0.0
