@@ -275,3 +275,12 @@ date,repo,path,count,uniques
 2026-12-22,tap,/AdityaSeth777/homebrew-tap/releases/tag/tessera-1.1.0,3,3
 2026-12-22,tessera,/AdityaSeth777/Tessera,1,1
 2026-12-22,tessera,/AdityaSeth777/Tessera/releases/tag/v1.1.0,1,1
+2026-12-23,tap,/AdityaSeth777/homebrew-tap,3,2
+2026-12-23,tap,/AdityaSeth777/homebrew-tap/releases/tag/tessera-1.1.0,3,3
+2026-12-23,tessera,/AdityaSeth777/Tessera,3,3
+2026-12-23,tessera,/AdityaSeth777/Tessera/actions,1,1
+2026-12-23,tessera,/AdityaSeth777/Tessera/actions/runs/51012528504,1,1
+2026-12-23,tessera,/AdityaSeth777/Tessera/actions/runs/51012528504/job/157492333739,1,1
+2026-12-23,tessera,/AdityaSeth777/Tessera/actions/runs/51012528504/job/157492334742,2,1
+2026-12-23,tessera,/AdityaSeth777/Tessera/pulls,1,1
+2026-12-23,tessera,/AdityaSeth777/Tessera/releases/tag/v1.1.0,1,1
