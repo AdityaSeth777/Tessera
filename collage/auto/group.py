@@ -170,6 +170,11 @@ def group_media(items, tight: float, window_hours: float, weights,
         for idx in idxs:
             members = sorted((group[i] for i in idx), key=lambda m: -m["aesthetics"])
             slides.append({"kind": kind, "members": members})
+    return summarise(slides)
+
+
+def summarise(slides: list[dict]) -> list[dict]:
+    """What each slide is of, how good it is and when it was taken, oldest first."""
     for s in slides:
         s["aesthetics"] = max(m["aesthetics"] for m in s["members"])
         s["taken_at"] = min(m["taken_at"] for m in s["members"])
@@ -181,6 +186,20 @@ def group_media(items, tight: float, window_hours: float, weights,
                 s["labels"][label] = max(s["labels"].get(label, 0), conf)
     slides.sort(key=lambda s: s["taken_at"])
     return slides
+
+
+def one_slide(items, most: int) -> tuple[list[dict], list[tuple[str, str]]]:
+    """Everything on a single slide, in the order it was taken, and what had to stay off it.
+
+    Photos only, unless the folder has nothing but clips: a clip would turn the whole slide into
+    a video and cost the photos their HDR. Past `most`, the best-looking ones are kept.
+    """
+    kind = "image" if any(it["kind"] == "image" for it in items) else "video"
+    left = [(it["name"], "a clip, and one slide holds photos") for it in items if it["kind"] != kind]
+    ranked = sorted((it for it in items if it["kind"] == kind), key=lambda m: -m["aesthetics"])
+    left += [(it["name"], f"one slide holds {most}, and others looked better") for it in ranked[most:]]
+    members = sorted(ranked[:most], key=lambda m: m["taken_at"])
+    return summarise([{"kind": kind, "members": members}]), left
 
 
 # A slide costs something to look at, so a carousel nobody will swipe through is not free.

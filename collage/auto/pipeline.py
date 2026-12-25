@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import media, render
-from . import MAX_SLIDES, analyse, build, group
+from . import MAX_SLIDES, ONE_SLIDE_MAX, analyse, build, group
 from .plan import fill_in_layout, plan_slides
 
 
@@ -24,7 +24,9 @@ class Options:
     folder: Path
     out: Path
     shape: float | None = 0.75     # None searches for the shape that suits the set
+    mixed: bool = False            # each slide its own shape; `shape` should then be None
     one_post: bool = True
+    one_slide: bool = False        # every photo on a single slide, up to ONE_SLIDE_MAX
     tight: float = 0.55
     window_hours: float = 24.0
     weights: tuple = (0.45, 0.35, 0.20)
@@ -45,7 +47,8 @@ class Result:
     twins: list = field(default_factory=list)
     broken: list = field(default_factory=list)
     rendered: list = field(default_factory=list)
-    shape: float = 0.75
+    shape: float = 0.75            # the first slide's; with `mixed`, the others may differ
+    mixed: bool = False
     library: Path | None = None
     seconds: float = 0.0
 
@@ -203,7 +206,10 @@ def scan(opts: Options, progress=None) -> Result:
         items, res.twins = group.drop_duplicates(items)
 
     say(stage="group", total=len(items))
-    if opts.one_post:
+    if opts.one_slide:
+        res.slides, left = group.one_slide(items, ONE_SLIDE_MAX)
+        res.skipped += left
+    elif opts.one_post:
         res.slides, _tight, _cost = group.fit_one_post(
             items, opts.tight, opts.window_hours, opts.weights, MAX_SLIDES, opts.shape, opts.reach)
     else:
@@ -217,7 +223,8 @@ def scan(opts: Options, progress=None) -> Result:
         m["pid"] = f"m{n}"
 
     say(stage="plan", total=len(res.slides))
-    res.plans = plan_slides(res.slides, opts.shape)
+    res.plans = plan_slides(res.slides, opts.shape, opts.mixed)
+    res.mixed = opts.mixed
     res.shape = res.plans[0]["aspect"][0] if res.plans else (opts.shape or 0.75)
     res.seconds = time.time() - started
     return res
@@ -282,6 +289,7 @@ def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
         "version": 1,
         "library": str(res.library),
         "shape": res.shape,
+        "mixed": res.mixed,
         "slides": [{
             "index": i,
             "kind": s["kind"],

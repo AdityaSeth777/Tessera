@@ -164,10 +164,12 @@ Click **Auto post** in the editor, or from the terminal:
 ```bash
 tessera auto ~/Pictures/Trip            # make the post
 tessera auto ~/Pictures/Trip --plan     # show what it would make, render nothing
+tessera auto ~/Pictures/Trip --shape mixed   # give each slide its own shape
+tessera auto ~/Pictures/Trip --one-slide     # every photo on one slide, up to 10
 ```
 
-You get one Instagram carousel: up to 20 slides, each the same shape, written to
-`~/Pictures/Tessera Auto/<folder name>` in posting order.
+You get one Instagram carousel: up to 20 slides, each the same shape unless you
+ask for mixed, written to `~/Pictures/Tessera Auto/<folder name>` in posting order.
 
 **Nothing is cropped.** That is the whole constraint the rest follows from. If four portraits are
 put in a 2×2 they make a slide of exactly 3:4 with no gaps; a 4:3 over two portraits makes
@@ -182,7 +184,8 @@ the same toy car stay together even when splitting them would fill a slide bette
 
 | | |
 | --- | --- |
-| Shape | One shape for the whole carousel, which is what lets Instagram keep the HDR. 3:4 by default; `--shape auto` picks what suits the folder |
+| Shape | One shape for the whole carousel, which is what lets Instagram keep the HDR. 3:4 by default; `--shape auto` picks what suits the folder. `--shape mixed` shapes each slide to its own photos, which leaves less blurred fill; use it for slides you post separately, since Instagram shows a carousel at one shape |
+| One slide | `--one-slide` puts every photo on a single slide, up to 10, in the shape that suits them. With more than 10 the best-looking are kept; clips are left out so the slide stays a photo and keeps its HDR |
 | Size | Photos at the largest size that enlarges nothing; clips capped at 1080p |
 | Clips | Grouped only with other clips, and muted — add music when you post |
 | Left out | Screenshots, scans and receipts, and the second copy of the same shot — including the frames of one burst, which differ by a hair of zoom. The weaker of the two is left out and the better one kept. `--keep-junk`, `--keep-duplicates` keep them |
@@ -1121,7 +1124,8 @@ flowchart TD
 
 ### 7.14 Auto post: grouping and slide shape
 
-The constraint is **nothing is cropped**, and every slide in the carousel is the same shape. A
+The constraint is **nothing is cropped**, and every slide in the carousel is the same shape
+(unless the shape is `mixed`, where the planner searches for each slide's shape on its own). A
 photo placed in a cell it cannot fill leaves a bar, so the question "which photos go together"
 and the question "what shape is this slide" are the same question.
 
@@ -1172,6 +1176,12 @@ Stage 3 joins slides **whole** and never reaches inside one. Lifting a single ph
 slide to patch an unrelated one is what separates two shots of the same toy car, and no gain in
 fill is worth that. It only fires when the two slides are within `REACH` of each other and
 joining actually reduces the total bar area.
+
+**Everything on one slide.** `--one-slide` skips the grouping (`group.one_slide`) and gives the
+planner up to 10 photos at once. Ten photos can be ordered 3.6 million ways, but swapping two of
+the same shape changes nothing about the fit, so above five photos `plan._orders` varies only the
+order of the shapes and tries at most 120 of them with every template. The sample has a fixed
+seed, so the same folder always gives the same slide.
 
 **The fill that is left.** Some is unavoidable: a lone 9:16 clip in a 3:4 frame is 25% bars
 whatever you do, and two 16:9 stacked is 15.6%. What remains is filled with a blurred, zoomed
@@ -1274,7 +1284,7 @@ again. Everything below is a no-op or a 404 when nothing is open.
 | GET | `/api/auto/libraries` | `{ libraries, open }` — every folder a library is kept for: `{ home, folder, name, bytes, used, missing }`, newest first |
 | GET | `/api/auto/state` | `{ available, why, busy, editing, maxSlides, canPickFolder, post }`. `post` is `null` or the open post: its folder, shape, destination, slides (each with the render payload), and what was left out |
 | POST | `/api/auto/pick-folder` | Native folder picker, starting at `~/Pictures` → `{ path, display }` |
-| POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open |
+| POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, oneSlide?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open. `shape` is a width/height number, `"auto"` or `"mixed"` |
 | GET | `/api/auto/job/<id>` | `{ status, progress, message }`, then `post` when done. One job at a time; a second gets 409 |
 | GET | `/api/auto/media/<id>/thumb.jpg` · `preview.jpg` · `proxy.mp4` | A photo out of the open post's library, whichever library the editor is pointed at. This is what the review strip is drawn from |
 | GET | `/api/auto/slide/<n>` | The slide as an editor document (`{ canvas, style, tiles, tree }`). **Asking for it points the editor at the post's library**, so `/api/media` and `/m/<id>/…` become the post's until `/api/auto/release` |
@@ -1417,7 +1427,7 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 | Layout parity | `layout.js` under node vs `collage/layout.py`, over every template for 1–10 tiles and a range of aspect ratios (`tests/test_layout_parity.py`) | Identical trees and rectangles |
 | Grouper vs planner | Every slide shape the grouper costs, re-measured on the arrangement the planner actually picks (`tests/test_auto_consistency.py`) | Within 0.02 on all 41 cases |
 | Auto post, end to end | 48 iPhone photos and clips from one folder, through the editor in Playwright: scan, review, edit a slide, save it back, write the post | 20 slides, all exactly 3:4, 11 collages, no console errors; the edited slide written from the edit |
-| Test suite | `pytest` | 282 tests pass locally; CI runs them on macOS and Ubuntu |
+| Test suite | `pytest` | 311 tests pass locally; CI runs them on macOS and Ubuntu |
 
 **Mac app**
 

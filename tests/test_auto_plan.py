@@ -116,3 +116,73 @@ def test_a_tile_edited_to_cover_adds_no_blurred_fill():
     covered = {"canvas": {"aspect": [T, 1]},
                "tiles": [dict(t, fit="cover") for t in p["tiles"]]}
     assert planner.fill_in_layout(covered, s["members"]) == 0.0
+
+
+def test_mixed_gives_each_slide_the_shape_its_own_photos_want():
+    slides = [_slide(0.75, 0.75, 0.75, 0.75), _slide(4 / 3, 0.75, 4 / 3, 4 / 3), _slide(0.5625, 16 / 9)]
+    plans = planner.plan_slides(slides, None, mixed=True)
+    shapes = [p["aspect"][0] for p in plans]
+    assert shapes[0] == pytest.approx(0.75, abs=0.01)
+    assert len({round(s, 2) for s in shapes}) == 3
+    assert all(shape.MIN_ASPECT - 1e-9 <= s <= shape.MAX_ASPECT + 1e-9 for s in shapes)
+    for s, mixed, pinned in zip(slides, plans, planner.plan_slides(slides, T)):
+        assert (planner.fill_in_layout(mixed, s["members"])
+                <= planner.fill_in_layout(pinned, s["members"]) + 0.01)
+
+
+def test_without_mixed_a_searched_shape_is_still_shared():
+    plans = planner.plan_slides([_slide(0.75, 0.75), _slide(4 / 3)], None)
+    assert plans[0]["aspect"] == plans[1]["aspect"]
+
+
+@pytest.mark.parametrize("asked, shape_, mixed", [
+    ("mixed", None, True), ("auto", None, False), ("0.8", 0.8, False)])
+def test_the_command_and_the_dialog_read_the_shape_the_same_way(tmp_path, asked, shape_, mixed):
+    import argparse
+    from collage.auto import cli, web
+    args = cli.add_arguments(argparse.ArgumentParser()).parse_args([str(tmp_path), "--shape", asked])
+    for opts in (cli._options(args), web._options({"folder": str(tmp_path), "shape": asked})):
+        assert (opts.shape, opts.mixed) == (shape_, mixed)
+
+
+@pytest.mark.parametrize("aspects", [
+    [4 / 3] * 3 + [0.75] * 5,                     # the flight that asked for this
+    [0.75] * 10,
+    [0.5, 0.56, 0.67, 0.75, 0.8, 1, 1.25, 1.33, 1.5, 1.78],
+])
+def test_a_slide_of_many_photos_shows_each_once_with_little_fill(aspects):
+    s = _slide(*aspects)
+    first, again = (planner.plan_slides([s], None)[0] for _ in range(2))
+    assert first == again
+    assert sorted(t["mediaId"] for t in first["tiles"]) == sorted(m["pid"] for m in s["members"])
+    assert planner.fill_in_layout(first, s["members"]) < 0.05
+
+
+def _item(n, kind="image", looks=0.5):
+    return {"name": f"{n}.jpg", "kind": kind, "aspect": 0.75, "aesthetics": looks,
+            "taken_at": n, "vector": [1.0, 0.0], "labels": {}}
+
+
+def test_one_slide_keeps_the_best_photos_in_the_order_taken_and_says_what_it_left():
+    from collage.auto import group
+    items = [_item(n, looks=n / 20) for n in range(12)] + [_item(99, "video", 1.0)]
+    slides, left = group.one_slide(items[::-1], 10)
+    assert [m["taken_at"] for m in slides[0]["members"]] == list(range(2, 12))
+    assert sorted(n for n, _ in left) == ["0.jpg", "1.jpg", "99.jpg"]
+
+
+def test_one_slide_of_only_clips_is_a_slide_of_clips():
+    from collage.auto import group
+    slides, left = group.one_slide([_item(1, "video"), _item(2, "video")], 10)
+    assert slides[0]["kind"] == "video" and len(slides[0]["members"]) == 2 and not left
+
+
+def test_one_slide_picks_its_own_shape_unless_given_one(tmp_path):
+    import argparse
+    from collage.auto import cli
+    def opts(*flags):
+        p = cli.add_arguments(argparse.ArgumentParser())
+        return cli._options(p.parse_args([str(tmp_path), *flags]))
+    assert opts().shape == 0.75 and not opts().one_slide
+    assert opts("--one-slide").shape is None and opts("--one-slide").one_slide
+    assert opts("--one-slide", "--shape", "1").shape == 1.0
