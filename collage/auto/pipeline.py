@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import media, render
-from . import MAX_SLIDES, analyse, build, group
+from . import MAX_SLIDES, ONE_SLIDE_MAX, analyse, build, group
 from .plan import fill_in_layout, plan_slides
 
 
@@ -26,6 +26,7 @@ class Options:
     shape: float | None = 0.75     # None searches for the shape that suits the set
     mixed: bool = False            # each slide its own shape; `shape` should then be None
     one_post: bool = True
+    one_slide: bool = False        # every photo on a single slide, up to ONE_SLIDE_MAX
     tight: float = 0.55
     window_hours: float = 24.0
     weights: tuple = (0.45, 0.35, 0.20)
@@ -205,7 +206,10 @@ def scan(opts: Options, progress=None) -> Result:
         items, res.twins = group.drop_duplicates(items)
 
     say(stage="group", total=len(items))
-    if opts.one_post:
+    if opts.one_slide:
+        res.slides, left = group.one_slide(items, ONE_SLIDE_MAX)
+        res.skipped += left
+    elif opts.one_post:
         res.slides, _tight, _cost = group.fit_one_post(
             items, opts.tight, opts.window_hours, opts.weights, MAX_SLIDES, opts.shape, opts.reach)
     else:

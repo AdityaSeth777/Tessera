@@ -143,3 +143,46 @@ def test_the_command_and_the_dialog_read_the_shape_the_same_way(tmp_path, asked,
     args = cli.add_arguments(argparse.ArgumentParser()).parse_args([str(tmp_path), "--shape", asked])
     for opts in (cli._options(args), web._options({"folder": str(tmp_path), "shape": asked})):
         assert (opts.shape, opts.mixed) == (shape_, mixed)
+
+
+@pytest.mark.parametrize("aspects", [
+    [4 / 3] * 3 + [0.75] * 5,                     # the flight that asked for this
+    [0.75] * 10,
+    [0.5, 0.56, 0.67, 0.75, 0.8, 1, 1.25, 1.33, 1.5, 1.78],
+])
+def test_a_slide_of_many_photos_shows_each_once_with_little_fill(aspects):
+    s = _slide(*aspects)
+    first, again = (planner.plan_slides([s], None)[0] for _ in range(2))
+    assert first == again
+    assert sorted(t["mediaId"] for t in first["tiles"]) == sorted(m["pid"] for m in s["members"])
+    assert planner.fill_in_layout(first, s["members"]) < 0.05
+
+
+def _item(n, kind="image", looks=0.5):
+    return {"name": f"{n}.jpg", "kind": kind, "aspect": 0.75, "aesthetics": looks,
+            "taken_at": n, "vector": [1.0, 0.0], "labels": {}}
+
+
+def test_one_slide_keeps_the_best_photos_in_the_order_taken_and_says_what_it_left():
+    from collage.auto import group
+    items = [_item(n, looks=n / 20) for n in range(12)] + [_item(99, "video", 1.0)]
+    slides, left = group.one_slide(items[::-1], 10)
+    assert [m["taken_at"] for m in slides[0]["members"]] == list(range(2, 12))
+    assert sorted(n for n, _ in left) == ["0.jpg", "1.jpg", "99.jpg"]
+
+
+def test_one_slide_of_only_clips_is_a_slide_of_clips():
+    from collage.auto import group
+    slides, left = group.one_slide([_item(1, "video"), _item(2, "video")], 10)
+    assert slides[0]["kind"] == "video" and len(slides[0]["members"]) == 2 and not left
+
+
+def test_one_slide_picks_its_own_shape_unless_given_one(tmp_path):
+    import argparse
+    from collage.auto import cli
+    def opts(*flags):
+        p = cli.add_arguments(argparse.ArgumentParser())
+        return cli._options(p.parse_args([str(tmp_path), *flags]))
+    assert opts().shape == 0.75 and not opts().one_slide
+    assert opts("--one-slide").shape is None and opts("--one-slide").one_slide
+    assert opts("--one-slide", "--shape", "1").shape == 1.0

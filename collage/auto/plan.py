@@ -9,6 +9,8 @@ Every tile is 'contain', so even where gaps and rounding shift things by a pixel
 cut; the fill behind it shows instead.
 """
 
+import random
+
 from .. import layout
 from .shape import MAX_ASPECT, MIN_ASPECT, UNEVEN, clamp_to_instagram, shared_shape
 
@@ -36,6 +38,35 @@ def _permutations(xs):
     return out
 
 
+MAX_ORDERS = 120   # enough to find a near-perfect fit for ten photos in a few seconds
+
+
+def _orders(ids, aspect_of):
+    """The orders worth trying for a slide's photos.
+
+    Up to five, all of them. Beyond that there are far too many (ten photos have 3.6 million), but
+    swapping two photos of the same shape changes nothing about the fit, so only the order of the
+    shapes is varied, and photos of one shape keep the order they came in. Where even that is too
+    many, a fixed-seed sample is tried, so the same folder always gives the same slide.
+    """
+    if len(ids) <= 5:
+        return _permutations(ids)
+    shapes = [round(aspect_of(i), 2) for i in ids]
+    rng = random.Random(0)
+    patterns = {tuple(shapes): None}       # a dict, to keep the order they were found in
+    for _ in range(MAX_ORDERS * 5):
+        if len(patterns) >= MAX_ORDERS:
+            break
+        patterns[tuple(rng.sample(shapes, len(shapes)))] = None
+    out = []
+    for pattern in patterns:
+        queues = {}
+        for i, s in zip(ids, shapes):
+            queues.setdefault(s, []).append(i)
+        out.append([queues[s].pop(0) for s in pattern])
+    return out
+
+
 def _lay_out(tree, aspect: float):
     k = 1000.0 / max(aspect, 1.0)
     W, H = aspect * k, 1.0 * k
@@ -50,7 +81,7 @@ def _lay_out(tree, aspect: float):
 def _options(ids, aspect_of):
     """Every arrangement of one slide, each with the canvas shape it implies uncropped."""
     out = []
-    orders = _permutations(ids) if len(ids) <= 5 else [list(ids)]
+    orders = _orders(ids, aspect_of)
     for tpl in layout.templates(len(ids)):
         for order in orders:
             tree = layout.relabel(tpl, order)

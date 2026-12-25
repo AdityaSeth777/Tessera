@@ -85,7 +85,7 @@ async function refresh(body) {
 function setupView(st) {
   const { h } = ctx;
   const folder = h('input', { class: 'wide', placeholder: '~/Pictures/Trip', spellcheck: 'false' });
-  const opts = { shape: '0.75', tight: 0.55, keepJunk: false, keepDuplicates: false, rescan: false };
+  const opts = { shape: '0.75', tight: 0.55, keepJunk: false, keepDuplicates: false, rescan: false, oneSlide: false };
 
   const chips = h('div', { class: 'chips' });
   const shapeHint = h('p', { class: 'hint' });
@@ -108,6 +108,13 @@ function setupView(st) {
     value: opts.tight, fmt: (v) => (v <= 0.4 ? 'strict' : v >= 0.7 ? 'loose' : 'balanced'),
     onInput: (v) => { opts.tight = v; },
     onBegin: () => {}, onEnd: () => {},   // not an edit to the collage: nothing to undo
+  });
+
+  // One slide has no neighbours to match, so it starts from the shape its photos want.
+  const oneSlide = check('Put every photo on one slide (up to 10, clips left out)', (v) => {
+    opts.oneSlide = v;
+    opts.shape = v ? 'auto' : '0.75';
+    drawChips();
   });
 
   const advanced = h('details', { class: 'auto-advanced' },
@@ -153,7 +160,7 @@ function setupView(st) {
   return h('div', {},
     h('div', { class: 'row' }, folder, pick),
     h('h3', {}, 'Slide shape'),
-    shapeHint, chips, tight, advanced,
+    shapeHint, chips, oneSlide, tight, advanced,
     h('div', { class: 'modal-foot' }, go),
     status, kept);
 }

@@ -10,6 +10,7 @@ from .group import describe, distances, drop_duplicates, fit_one_post, group_med
 from .plan import PADDING, STYLE, plan_slides
 from .shape import MAX_TILES, best_arrangement, fill_fraction, shape_cost
 
+ONE_SLIDE_MAX = 10       # most photos when everything goes on one slide: Tessera's largest layouts
 MAX_SLIDES = 20          # Instagram's limit for one carousel
 # A post per source folder: writing one clears the slides already in its folder, so a flat
 # default would mean a second folder quietly replacing the first folder's post.
@@ -19,7 +20,7 @@ IG_MAX_VIDEO_SECS = 60   # carousel video limit
 MAX_LONG_EDGE = 8192     # Tessera's largest offered export
 
 __all__ = [
-    "DEFAULT_OUT", "MAX_SLIDES", "MAX_TILES", "IG_WIDTH", "IG_MAX_VIDEO_SECS", "MAX_LONG_EDGE",
+    "DEFAULT_OUT", "MAX_SLIDES", "MAX_TILES", "ONE_SLIDE_MAX", "IG_WIDTH", "IG_MAX_VIDEO_SECS", "MAX_LONG_EDGE",
     "PADDING", "STYLE",
     "best_arrangement", "describe", "distances", "drop_duplicates", "fill_fraction",
     "fit_one_post", "group_media", "plan_slides", "shape_cost",

@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import DEFAULT_OUT, MAX_SLIDES, analyse, group
+from . import DEFAULT_OUT, MAX_SLIDES, ONE_SLIDE_MAX, analyse, group
 from .pipeline import Options, finish, forget_folder, library_for, library_size, scan
 
 HELP = """\
@@ -34,18 +34,21 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
                    help="how much looks, subject and time each count")
     p.add_argument("--reach", type=float, default=group.REACH,
                    help="how far outside a slide's subject to look when only fill would fix its shape")
-    p.add_argument("--shape", default="0.75",
+    p.add_argument("--shape", default=None,
                    help="slide shape, width/height (0.75 = 3:4, the most feed); "
                         "'auto' picks whatever suits the folder; 'mixed' shapes each slide to its "
-                        "own photos, for posting them separately")
+                        "own photos, for posting them separately (default 0.75, or auto with --one-slide)")
     p.add_argument("--video-width", type=int, default=1080,
                    help="widest a clip is rendered; Instagram resizes to 1080 anyway")
     p.add_argument("--no-fill", action="store_true",
                    help="leave bars instead of filling them with a blurred copy")
     p.add_argument("--keep-junk", action="store_true", help="keep screenshots and scans")
     p.add_argument("--keep-duplicates", action="store_true", help="keep the same shot twice")
-    p.add_argument("--several-posts", action="store_true",
-                   help=f"split into more than one post instead of fitting {MAX_SLIDES} slides")
+    split = p.add_mutually_exclusive_group()
+    split.add_argument("--one-slide", action="store_true",
+                       help=f"put every photo on one slide, up to {ONE_SLIDE_MAX}; clips are left out")
+    split.add_argument("--several-posts", action="store_true",
+                       help=f"split into more than one post instead of fitting {MAX_SLIDES} slides")
     p.add_argument("--rescan", action="store_true", help="look at every file again")
     p.add_argument("--forget", action="store_true",
                    help="delete what Tessera kept for this folder and stop "
@@ -55,13 +58,14 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 def _options(a) -> Options:
     folder = a.folder.expanduser().resolve()
-    shape = str(a.shape).lower()
+    shape = str(a.shape or ("auto" if a.one_slide else 0.75)).lower()
     return Options(
         folder=folder,
         out=a.out.expanduser() if a.out else DEFAULT_OUT.expanduser() / folder.name,
         shape=None if shape in ("auto", "mixed") else float(shape),
         mixed=shape == "mixed",
         one_post=not a.several_posts,
+        one_slide=a.one_slide,
         tight=a.tight,
         window_hours=a.window_hours,
         weights=tuple(float(x) for x in a.weights.split(",")),

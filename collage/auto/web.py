@@ -163,6 +163,7 @@ def _options(body: dict) -> Options:
         shape=None if shape in (None, "auto", "mixed") else float(shape),
         mixed=shape == "mixed",
         one_post=not bool(body.get("severalPosts")),
+        one_slide=bool(body.get("oneSlide")),
         tight=float(body.get("tight", 0.55)),
         limit=int(body["limit"]) if body.get("limit") else None,
         keep_junk=bool(body.get("keepJunk")),
