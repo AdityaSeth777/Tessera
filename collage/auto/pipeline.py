@@ -24,6 +24,7 @@ class Options:
     folder: Path
     out: Path
     shape: float | None = 0.75     # None searches for the shape that suits the set
+    mixed: bool = False            # each slide its own shape; `shape` should then be None
     one_post: bool = True
     tight: float = 0.55
     window_hours: float = 24.0
@@ -45,7 +46,8 @@ class Result:
     twins: list = field(default_factory=list)
     broken: list = field(default_factory=list)
     rendered: list = field(default_factory=list)
-    shape: float = 0.75
+    shape: float = 0.75            # the first slide's; with `mixed`, the others may differ
+    mixed: bool = False
     library: Path | None = None
     seconds: float = 0.0
 
@@ -217,7 +219,8 @@ def scan(opts: Options, progress=None) -> Result:
         m["pid"] = f"m{n}"
 
     say(stage="plan", total=len(res.slides))
-    res.plans = plan_slides(res.slides, opts.shape)
+    res.plans = plan_slides(res.slides, opts.shape, opts.mixed)
+    res.mixed = opts.mixed
     res.shape = res.plans[0]["aspect"][0] if res.plans else (opts.shape or 0.75)
     res.seconds = time.time() - started
     return res
@@ -282,6 +285,7 @@ def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
         "version": 1,
         "library": str(res.library),
         "shape": res.shape,
+        "mixed": res.mixed,
         "slides": [{
             "index": i,
             "kind": s["kind"],

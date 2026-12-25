@@ -14,6 +14,7 @@ const SHAPES = [
   { id: '0.8', label: '4:5', sub: 'the classic feed shape' },
   { id: '1', label: '1:1', sub: 'square' },
   { id: 'auto', label: 'Auto', sub: 'whatever suits the folder' },
+  { id: 'mixed', label: 'Mixed', sub: 'each slide shaped to its own photos' },
 ];
 
 const api = async (method, url, body) => {
@@ -87,7 +88,11 @@ function setupView(st) {
   const opts = { shape: '0.75', tight: 0.55, keepJunk: false, keepDuplicates: false, rescan: false };
 
   const chips = h('div', { class: 'chips' });
+  const shapeHint = h('p', { class: 'hint' });
   const drawChips = () => {
+    shapeHint.textContent = opts.shape === 'mixed'
+      ? 'Each slide gets the shape that suits its own photos. Best for posting them separately: Instagram shows a carousel at one shape.'
+      : 'Every slide in a carousel shares one shape, which is what lets Instagram keep the HDR.';
     chips.innerHTML = '';
     for (const s of SHAPES) {
       chips.append(h('button', {
@@ -148,8 +153,7 @@ function setupView(st) {
   return h('div', {},
     h('div', { class: 'row' }, folder, pick),
     h('h3', {}, 'Slide shape'),
-    h('p', { class: 'hint' }, 'Every slide in a carousel shares one shape, which is what lets Instagram keep the HDR.'),
-    chips, tight, advanced,
+    shapeHint, chips, tight, advanced,
     h('div', { class: 'modal-foot' }, go),
     status, kept);
 }
@@ -264,7 +268,7 @@ function postView() {
         h('b', {}, post.folderName),
         h('div', { class: 'hint' },
           `${n} slide${n === 1 ? '' : 's'} · ${collages} collage${collages === 1 ? '' : 's'}`
-          + ` · all ${ratioLabel(post.shape)}${edited ? ` · ${edited} edited` : ''}`)),
+          + ` · ${post.mixed ? 'mixed shapes' : `all ${ratioLabel(post.shape)}`}${edited ? ` · ${edited} edited` : ''}`)),
       h('button', {
         class: 'ghost small', onclick: async () => {
           await api('POST', '/api/auto/close');

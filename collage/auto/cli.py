@@ -36,7 +36,8 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
                    help="how far outside a slide's subject to look when only fill would fix its shape")
     p.add_argument("--shape", default="0.75",
                    help="slide shape, width/height (0.75 = 3:4, the most feed); "
-                        "'auto' picks whatever suits the folder")
+                        "'auto' picks whatever suits the folder; 'mixed' shapes each slide to its "
+                        "own photos, for posting them separately")
     p.add_argument("--video-width", type=int, default=1080,
                    help="widest a clip is rendered; Instagram resizes to 1080 anyway")
     p.add_argument("--no-fill", action="store_true",
@@ -54,10 +55,12 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 def _options(a) -> Options:
     folder = a.folder.expanduser().resolve()
+    shape = str(a.shape).lower()
     return Options(
         folder=folder,
         out=a.out.expanduser() if a.out else DEFAULT_OUT.expanduser() / folder.name,
-        shape=None if str(a.shape).lower() == "auto" else float(a.shape),
+        shape=None if shape in ("auto", "mixed") else float(shape),
+        mixed=shape == "mixed",
         one_post=not a.several_posts,
         tight=a.tight,
         window_hours=a.window_hours,
@@ -123,12 +126,13 @@ def main(argv=None) -> int:
 
     collages = sum(1 for s in res.slides if len(s["members"]) > 1)
     print(f"\n  {len(res.slides)} slides ({collages} collages, {len(res.slides) - collages} single)"
-          f" at {res.shape:.3f}:1")
+          + (", each its own shape" if res.mixed else f" at {res.shape:.3f}:1"))
     from .plan import fill_in_layout
     for i, (s, p) in enumerate(zip(res.slides, res.plans), 1):
         fill = fill_in_layout(p, s["members"])
         what = f"{len(s['members'])} {s['kind']}{'s' if len(s['members']) > 1 else ''}"
-        print(f"   {i:2}. {what:10} {fill * 100:3.0f}% fill  {group.describe(s)}")
+        ratio = f"{p['aspect'][0]:.3f}:1  " if res.mixed else ""
+        print(f"   {i:2}. {what:10} {ratio}{fill * 100:3.0f}% fill  {group.describe(s)}")
         for m in s["members"]:
             print(f"         {m['name']}")
 

@@ -4,6 +4,9 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+- **Mixed slide shapes in Auto post.** `tessera auto <folder> --shape mixed`, or **Mixed** under Slide shape in the Auto post dialog, gives each slide the shape that suits its own photos instead of one shape for the whole carousel, so less of each slide is blurred fill. It suits slides posted separately: Instagram shows a carousel at one shape, and is reported to drop HDR when slides differ. 3:4 is still the default.
+
 ## [1.1.1] - 2026-12-22
 
 ### Fixed

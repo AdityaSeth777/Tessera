@@ -116,23 +116,27 @@ def fill_in_layout(doc: dict, members) -> float:
     return waste / (W * H)
 
 
-def plan_slides(slides, target: float | None) -> list[dict]:
+def plan_slides(slides, target: float | None, mixed: bool = False) -> list[dict]:
     """One plan per slide: canvas shape, and every tile's rect as a fraction of the canvas.
 
     `target` pins the shape for the whole carousel; None searches for the shape that suits the
     set. One shared shape matters because Instagram is reported to drop HDR when slides differ.
+
+    `mixed` gives that up on purpose: every slide gets the shape that suits its own photos, and
+    `target` is ignored.
     """
     per_slide = [_options([m["pid"] for m in s["members"]],
                           lambda i, s=s: next(m["aspect"] for m in s["members"] if m["pid"] == i))
                  for s in slides]
 
-    if target is not None:
-        shape = clamp_to_instagram(target)
+    if mixed:
+        shapes = [_search_shape([options]) for options in per_slide]
     else:
-        shape = _search_shape(per_slide)
+        shared = clamp_to_instagram(target) if target is not None else _search_shape(per_slide)
+        shapes = [shared] * len(per_slide)
 
     plans = []
-    for options in per_slide:
+    for options, shape in zip(per_slide, shapes):
         pick = min(options, key=lambda o: misfit(o, shape))
         W, H, items = _lay_out(pick["tree"], shape)
         plans.append({

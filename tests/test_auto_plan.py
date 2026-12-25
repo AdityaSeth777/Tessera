@@ -116,3 +116,30 @@ def test_a_tile_edited_to_cover_adds_no_blurred_fill():
     covered = {"canvas": {"aspect": [T, 1]},
                "tiles": [dict(t, fit="cover") for t in p["tiles"]]}
     assert planner.fill_in_layout(covered, s["members"]) == 0.0
+
+
+def test_mixed_gives_each_slide_the_shape_its_own_photos_want():
+    slides = [_slide(0.75, 0.75, 0.75, 0.75), _slide(4 / 3, 0.75, 4 / 3, 4 / 3), _slide(0.5625, 16 / 9)]
+    plans = planner.plan_slides(slides, None, mixed=True)
+    shapes = [p["aspect"][0] for p in plans]
+    assert shapes[0] == pytest.approx(0.75, abs=0.01)
+    assert len({round(s, 2) for s in shapes}) == 3
+    assert all(shape.MIN_ASPECT - 1e-9 <= s <= shape.MAX_ASPECT + 1e-9 for s in shapes)
+    for s, mixed, pinned in zip(slides, plans, planner.plan_slides(slides, T)):
+        assert (planner.fill_in_layout(mixed, s["members"])
+                <= planner.fill_in_layout(pinned, s["members"]) + 0.01)
+
+
+def test_without_mixed_a_searched_shape_is_still_shared():
+    plans = planner.plan_slides([_slide(0.75, 0.75), _slide(4 / 3)], None)
+    assert plans[0]["aspect"] == plans[1]["aspect"]
+
+
+@pytest.mark.parametrize("asked, shape_, mixed", [
+    ("mixed", None, True), ("auto", None, False), ("0.8", 0.8, False)])
+def test_the_command_and_the_dialog_read_the_shape_the_same_way(tmp_path, asked, shape_, mixed):
+    import argparse
+    from collage.auto import cli, web
+    args = cli.add_arguments(argparse.ArgumentParser()).parse_args([str(tmp_path), "--shape", asked])
+    for opts in (cli._options(args), web._options({"folder": str(tmp_path), "shape": asked})):
+        assert (opts.shape, opts.mixed) == (shape_, mixed)

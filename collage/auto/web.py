@@ -56,6 +56,7 @@ def _post_view() -> dict | None:
         "outDisplay": settings.display_path(_post["out"]),
         "library": str(res.library),
         "shape": res.shape,
+        "mixed": res.mixed,
         "seconds": round(res.seconds, 1),
         "skipped": [{"name": n, "why": w} for n, w in res.skipped],
         "twins": [{"name": n, "same": s} for n, s in res.twins],
@@ -159,7 +160,8 @@ def _options(body: dict) -> Options:
     opts = Options(
         folder=folder.resolve(),
         out=Path(out).expanduser() if out else DEFAULT_OUT.expanduser() / folder.name,
-        shape=None if shape in (None, "auto") else float(shape),
+        shape=None if shape in (None, "auto", "mixed") else float(shape),
+        mixed=shape == "mixed",
         one_post=not bool(body.get("severalPosts")),
         tight=float(body.get("tight", 0.55)),
         limit=int(body["limit"]) if body.get("limit") else None,
