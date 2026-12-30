@@ -951,8 +951,10 @@ flowchart TD
     G --> HR{"headroom source"}
     HR -->|"XMP HDRGainMap:HDRGainMapHeadroom"| H1["use it"]
     HR -->|"Apple maker note tags 33 / 48"| H2["Apple formula"]
-    HR -->|"neither"| H3["default 4.0"]
+    HR -->|"neither"| NONE
 ```
+
+A photo with a gain map but no headroom is imported as SDR. Some iPhone photos have maker note tag 33 and not tag 48, which Apple's page calls unusable, and ImageIO's own HDR decode applies no boost to them (measured: 0.996× to 1.006×).
 
 Apple's maker-note formula for older files:
 

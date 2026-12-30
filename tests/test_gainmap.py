@@ -48,6 +48,13 @@ def test_maker_note_rejects_other_data():
     assert gainmap.headroom_from_maker_note(b"Canon\x00" + b"\x00" * 40) is None
 
 
+def test_maker_note_without_tag_48_gives_no_headroom():
+    note = bytearray(_maker_note((88, 100), (5, 1000)))
+    note[note.index(struct.pack(">HH", 48, 10)) + 1] = 47  # some iPhone photos have 33 and not 48
+    assert gainmap._maker_note_values(bytes(note))[33] == pytest.approx(0.88)
+    assert gainmap.headroom_from_maker_note(bytes(note)) is None
+
+
 # ------------------------------------------------------------- Ultra HDR JPEG
 
 def _segments(data: bytes):
@@ -170,7 +177,7 @@ def test_apple_heic_round_trip(tmp_path):
     assert np.asarray(gain).mean() > 240
 
 
-def _write_jpeg_with_gainmap(base: Image.Image, gain: Image.Image, headroom: float, out):
+def _write_jpeg_with_gainmap(base: Image.Image, gain: Image.Image, headroom: float | None, out):
     """An iPhone "_Original.jpg": an ordinary JPEG with the gain map hung off it as ImageIO aux data."""
     import Quartz
     from Foundation import NSData, NSURL
@@ -186,7 +193,9 @@ def _write_jpeg_with_gainmap(base: Image.Image, gain: Image.Image, headroom: flo
     gm = np.ascontiguousarray(np.asarray(gain.convert("L"), np.uint8))
     meta = Quartz.CGImageMetadataCreateMutable()
     Quartz.CGImageMetadataRegisterNamespaceForPrefix(meta, "http://ns.apple.com/HDRGainMap/1.0/", "HDRGainMap", None)
-    Quartz.CGImageMetadataSetValueWithPath(meta, None, "HDRGainMap:HDRGainMapHeadroom", float(headroom))
+    Quartz.CGImageMetadataSetValueWithPath(meta, None, "HDRGainMap:HDRGainMapVersion", 131072)
+    if headroom is not None:
+        Quartz.CGImageMetadataSetValueWithPath(meta, None, "HDRGainMap:HDRGainMapHeadroom", float(headroom))
     Quartz.CGImageDestinationAddAuxiliaryDataInfo(dest, Quartz.kCGImageAuxiliaryDataTypeHDRGainMap, {
         Quartz.kCGImageAuxiliaryDataInfoData: NSData.dataWithBytes_length_(gm.tobytes(), gm.nbytes),
         Quartz.kCGImageAuxiliaryDataInfoDataDescription: {
@@ -194,6 +203,22 @@ def _write_jpeg_with_gainmap(base: Image.Image, gain: Image.Image, headroom: flo
         Quartz.kCGImageAuxiliaryDataInfoMetadata: meta,
     })
     assert Quartz.CGImageDestinationFinalize(dest)
+
+
+@macos_only
+def test_gain_map_without_headroom_is_not_hdr(tmp_path):
+    """The file has a gain map but nothing says how strong it is. macOS applies no boost, so neither do we."""
+    if not gainmap.apple_writer_available():
+        pytest.skip("PyObjC Quartz not installed")
+    from collage.auto import analyse
+    ramp = Image.fromarray(np.tile(np.linspace(0, 255, 128, dtype=np.uint8), (96, 1)))
+    without, with_it = tmp_path / "without.jpg", tmp_path / "with.jpg"
+    _write_jpeg_with_gainmap(ramp.convert("RGB"), ramp, None, without)
+    _write_jpeg_with_gainmap(ramp.convert("RGB"), ramp, 3.5, with_it)
+    assert gainmap.read_apple_gainmap(without) is None
+    assert analyse.has_gain_map(without) is False
+    assert gainmap.read_apple_gainmap(with_it) is not None
+    assert analyse.has_gain_map(with_it) is True
 
 
 @macos_only

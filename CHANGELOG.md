@@ -4,6 +4,9 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+- **Some iPhone photos got a glow they don't have.** A photo can carry an HDR gain map without the headroom that says how strong it is. Tessera assumed 4×; macOS applies no boost to such a photo, and Apple's documentation calls its gain map unusable. It is now imported as an ordinary photo. Photos already in your library keep the old value until you add them again.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

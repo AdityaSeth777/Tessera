@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from .. import media
+from .. import gainmap, media
 
 CERTAIN_JUNK = {"screenshot", "qr_code", "barcode"}
 MAYBE_JUNK = {"document", "text", "paper", "receipt"}
@@ -121,7 +121,7 @@ def video_info(path: Path, tmp: Path):
 
 
 def has_gain_map(path: Path) -> bool:
-    """Whether a photo carries HDR, read from the header without decoding the image."""
+    """Whether a photo carries HDR we can use, read from the header without decoding the image."""
     try:
         import Quartz
         from Foundation import NSURL
@@ -131,7 +131,10 @@ def has_gain_map(path: Path) -> bool:
         for name in ("kCGImageAuxiliaryDataTypeHDRGainMap", "kCGImageAuxiliaryDataTypeISOGainMap"):
             kind = getattr(Quartz, name, None)
             if kind and Quartz.CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kind):
-                return True
+                if name == "kCGImageAuxiliaryDataTypeISOGainMap":
+                    return True
+                with Image.open(path) as im:  # Apple's map is unusable without its headroom
+                    return gainmap.apple_headroom(path, im) is not None
     except Exception:
         pass
     return False

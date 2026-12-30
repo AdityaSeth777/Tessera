@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 from . import color
 
 APPLE_AUX = "urn:com:apple:photo:2020:aux:hdrgainmap"
-DEFAULT_HEADROOM = 4.0
+DEFAULT_HEADROOM = 4.0   # only for gain maps that are not Apple's own, whose metadata we do not read
 
 
 srgb_eotf = color._srgb_eotf
@@ -86,6 +86,19 @@ def _maker_note(img: Image.Image) -> bytes | None:
         return None
 
 
+def apple_headroom(path: Path, base: Image.Image) -> float | None:
+    """How much brighter than white an Apple gain map may go, or None when the file does not say.
+
+    Some iPhone photos carry a gain map but not the numbers that scale it (maker note tag 33 without
+    tag 48). Apple's page calls such a map unusable, and ImageIO's HDR decode applies no boost to it,
+    so there is nothing to guess: the photo is shown as SDR."""
+    headroom = _xmp_headroom(Path(path).read_bytes())
+    if not headroom:
+        mk = _maker_note(base)
+        headroom = headroom_from_maker_note(mk) if mk else None
+    return float(headroom) if headroom else None
+
+
 def _best_orientation(gain: Image.Image, base: Image.Image) -> Image.Image | None:
     """Gain maps may be stored unrotated; pick the orientation whose shape and content match the photo."""
     pa = base.width / base.height
@@ -138,12 +151,13 @@ def _read_quartz_gainmap(path: Path) -> tuple[Image.Image, float] | None:
     src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(str(path)), None)
     if src is None:
         return None
-    info = None
+    info, apple = None, False
     for name in ("kCGImageAuxiliaryDataTypeHDRGainMap", "kCGImageAuxiliaryDataTypeISOGainMap"):
         kind = getattr(Quartz, name, None)
         if kind:
             info = Quartz.CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kind)
         if info:
+            apple = name == "kCGImageAuxiliaryDataTypeHDRGainMap"
             break
     if not info:
         return None
@@ -166,11 +180,8 @@ def _read_quartz_gainmap(path: Path) -> tuple[Image.Image, float] | None:
     if exif:
         gain.info["exif"] = exif
         gain = ImageOps.exif_transpose(gain)
-    headroom = _xmp_headroom(Path(path).read_bytes())
-    if not headroom:
-        mk = _maker_note(base)
-        headroom = headroom_from_maker_note(mk) if mk else None
-    return gain, float(headroom or DEFAULT_HEADROOM)
+    headroom = apple_headroom(path, base) or (None if apple else DEFAULT_HEADROOM)
+    return (gain, headroom) if headroom else None
 
 
 def _read_apple_gainmap(path: Path) -> tuple[Image.Image, float] | None:
@@ -190,11 +201,8 @@ def _read_apple_gainmap(path: Path) -> tuple[Image.Image, float] | None:
     if exif:
         gain.info["exif"] = exif
         gain = ImageOps.exif_transpose(gain)
-    headroom = _xmp_headroom(Path(path).read_bytes())
-    if not headroom:
-        mk = _maker_note(base)
-        headroom = headroom_from_maker_note(mk) if mk else None
-    return gain, float(headroom or DEFAULT_HEADROOM)
+    headroom = apple_headroom(path, base)
+    return (gain, headroom) if headroom else None
 
 
 def gain_to_log2(gain_l: np.ndarray, headroom: float) -> np.ndarray:
