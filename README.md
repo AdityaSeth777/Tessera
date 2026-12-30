@@ -38,7 +38,7 @@ Tessera keeps the whole process on your Mac.
 - **Mix anything.** HEIC, JPEG, PNG, TIFF, WebP, AVIF, plus MOV/MP4 — including iPhone HDR/HLG video.
 - **Videos play inside their tile.** A collage with clips exports as a video.
 - **Layouts for 1–10 tiles:** Auto layout (minimizes cropping), 106 templates, draggable dividers, freeform mode.
-- **A whole folder into one carousel.** [Auto post](#auto-post-a-folder-in-a-carousel-out) sorts a folder into Instagram slides by what's in the photos, shaping each slide so nothing has to be cropped. Change any slide in the editor before it's written. macOS only.
+- **A whole folder into one carousel.** [Auto post](#auto-post-a-folder-in-a-carousel-out) sorts a folder into Instagram slides by what's in the photos, shaping each slide so nothing has to be cropped. It makes WhatsApp statuses and Instagram stories too. Change any slide in the editor before it's written. macOS only.
 - **Style controls:** Canvas format (1:1, 4:5, 9:16, 16:9, print sizes, A-series, custom), sharp/rounded/circle tiles, spacing and border sliders, padding color by picker, hex code, or swatch.
 
 ---
@@ -166,12 +166,13 @@ tessera auto ~/Pictures/Trip            # make the post
 tessera auto ~/Pictures/Trip --plan     # show what it would make, render nothing
 tessera auto ~/Pictures/Trip --shape mixed   # give each slide its own shape
 tessera auto ~/Pictures/Trip --one-slide     # every photo on one slide, up to 10
+tessera auto ~/Pictures/Trip --shape status  # for a WhatsApp status or an Instagram story
 ```
 
 You get one Instagram carousel: up to 20 slides, each the same shape unless you
 ask for mixed, written to `~/Pictures/Tessera Auto/<folder name>` in posting order.
 
-**Nothing is cropped.** That is the whole constraint the rest follows from. If four portraits are
+**Nothing is cropped**, except in a [status or story](#for-a-whatsapp-status-or-an-instagram-story). That is the whole constraint the rest follows from. If four portraits are
 put in a 2×2 they make a slide of exactly 3:4 with no gaps; a 4:3 over two portraits makes
 0.706. So Tessera works out, for every way a set of photos could be arranged, the shape that
 arrangement wants to be, and picks groups and arrangements that land on the carousel's shape by
@@ -197,6 +198,19 @@ with the folder's other photos in the library panel so you can swap one in. **Sa
 keeps the change; **Discard** throws it away. The collage you were working on is kept the whole
 time and comes back when you finish. Nothing is written to disk until you click **Write the
 slides**.
+
+### For a WhatsApp status or an Instagram story
+
+`--shape status` (`story` and `9:16` mean the same), or **Status / Story** in the dialog, makes 9:16
+slides that fill a phone screen. Post each slide on its own, or add `--one-slide` to get just one.
+
+- **Photos are trimmed to fill the screen**, by up to a third each. The crop keeps every face Vision
+  finds and otherwise follows whatever draws the eye. **Edit** a slide to move a crop yourself.
+- **A photo that would lose more than that is shown whole**, over a blurred copy of itself. So is
+  one whose faces would not all fit.
+- Slides are up to 2160×3840, and photos keep their HDR. They go to `<folder name> status`, so
+  they don't replace the feed post.
+- Clips are cropped by one frame, a third of the way in, so check a clip where the subject moves.
 
 Each post keeps its own photo library, under Tessera's data folder, so a scan never fills the
 library you curated by hand. It is what lets you reopen a slide and change it without reading
@@ -1124,7 +1138,7 @@ flowchart TD
 
 ### 7.14 Auto post: grouping and slide shape
 
-The constraint is **nothing is cropped**, and every slide in the carousel is the same shape
+The constraint is **nothing is cropped** (a status is the exception, below), and every slide in the carousel is the same shape
 (unless the shape is `mixed`, where the planner searches for each slide's shape on its own). A
 photo placed in a cell it cannot fill leaves a bar, so the question "which photos go together"
 and the question "what shape is this slide" are the same question.
@@ -1197,6 +1211,14 @@ best arrangement is one the planner cannot build, and a figure taken from the se
 for a slide that renders at 40%. For a slide you edited, the figure is read from the edited
 tiles: a tile set to *cover* counts as no fill, but zoom and pan are not modelled, so an edit that
 zooms in reads as more fill than it has.
+
+**A status trims instead.** At 9:16 the share of a cell a photo leaves empty when shown whole is
+also the share of the photo lost when it fills the cell, so grouping works unchanged and only the
+tiles differ. `plan.frame_tile()` slides the crop along the one direction there is anything to lose:
+it may not cut a face (with a quarter of a face's width to spare), and within that it takes the
+position that catches the most of Vision's attention map, leaning slightly to the middle. It gives
+up, and the photo is shown whole over blur, past `MAX_TRIM` (a third) or when no position keeps
+every face. The terminal and `slides.json` report the largest trim on each slide.
 
 **Near-duplicates.** Two photos count as the same shot when their Vision fingerprints are closer
 than `group.DUPLICATE` (0.035). That number comes from one folder: two frames of a burst measured
@@ -1284,7 +1306,7 @@ again. Everything below is a no-op or a 404 when nothing is open.
 | GET | `/api/auto/libraries` | `{ libraries, open }` — every folder a library is kept for: `{ home, folder, name, bytes, used, missing }`, newest first |
 | GET | `/api/auto/state` | `{ available, why, busy, editing, maxSlides, canPickFolder, post }`. `post` is `null` or the open post: its folder, shape, destination, slides (each with the render payload), and what was left out |
 | POST | `/api/auto/pick-folder` | Native folder picker, starting at `~/Pictures` → `{ path, display }` |
-| POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, oneSlide?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open. `shape` is a width/height number, `"auto"` or `"mixed"` |
+| POST | `/api/auto/scan` | `{ folder, shape?, tight?, limit?, keepJunk?, keepDuplicates?, noFill?, severalPosts?, oneSlide?, rescan?, out? }` → `{ id }`. Reads the folder, works out the slides, and imports the photos so they can be looked at. Replaces whatever post was open. `shape` is a width/height number, a ratio such as `"4:5"`, `"auto"`, `"mixed"` or `"status"`; anything else is a 400 |
 | GET | `/api/auto/job/<id>` | `{ status, progress, message }`, then `post` when done. One job at a time; a second gets 409 |
 | GET | `/api/auto/media/<id>/thumb.jpg` · `preview.jpg` · `proxy.mp4` | A photo out of the open post's library, whichever library the editor is pointed at. This is what the review strip is drawn from |
 | GET | `/api/auto/slide/<n>` | The slide as an editor document (`{ canvas, style, tiles, tree }`). **Asking for it points the editor at the post's library**, so `/api/media` and `/m/<id>/…` become the post's until `/api/auto/release` |
@@ -1346,10 +1368,10 @@ Tessera/
 │   ├── render.py         placement, masks, still + video compositor
 │   ├── layout.py         templates, auto layout, geometry -- the Python twin of layout.js
 │   ├── auto/             auto post: a folder in, a carousel out
-│   │   ├── analyse.py    Vision: labels, aesthetics, feature prints, faces; the scan cache
+│   │   ├── analyse.py    Vision: labels, aesthetics, feature prints, faces, focus; the scan cache
 │   │   ├── shape.py      what shape an arrangement of photos wants to be, uncropped
 │   │   ├── group.py      what belongs on a slide: subject first, then shape
-│   │   ├── plan.py       one slide's arrangement and tile rects
+│   │   ├── plan.py       one slide's arrangement, tile rects, and a status's crops
 │   │   ├── build.py      blurred fill, import, and writing a slide at full quality
 │   │   ├── pipeline.py   scan -> prepare -> render, and the per-post library
 │   │   ├── web.py        /api/auto: review, edit a slide, write the post
@@ -1427,7 +1449,7 @@ In the tap, CI tests the formula on `macos-15` and `macos-15-intel`, builds the 
 | Layout parity | `layout.js` under node vs `collage/layout.py`, over every template for 1–10 tiles and a range of aspect ratios (`tests/test_layout_parity.py`) | Identical trees and rectangles |
 | Grouper vs planner | Every slide shape the grouper costs, re-measured on the arrangement the planner actually picks (`tests/test_auto_consistency.py`) | Within 0.02 on all 41 cases |
 | Auto post, end to end | 48 iPhone photos and clips from one folder, through the editor in Playwright: scan, review, edit a slide, save it back, write the post | 20 slides, all exactly 3:4, 11 collages, no console errors; the edited slide written from the edit |
-| Test suite | `pytest` | 311 tests pass locally; CI runs them on macOS and Ubuntu |
+| Test suite | `pytest` | 367 tests pass locally; CI runs them on macOS and Ubuntu |
 
 **Mac app**
 

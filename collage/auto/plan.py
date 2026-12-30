@@ -7,12 +7,17 @@ canvas from them -- then clamps that to what Instagram will accept.
 
 Every tile is 'contain', so even where gaps and rounding shift things by a pixel nothing is ever
 cut; the fill behind it shows instead.
+
+A status is the exception. It fills a phone screen, which almost no set of photos does by itself,
+and strips of blur between the photos look worse there than a trim. So its tiles are 'cover',
+placed by frame_tile() to keep faces and whatever the eye goes to.
 """
 
 import random
 
 from .. import layout
-from .shape import MAX_ASPECT, MIN_ASPECT, UNEVEN, clamp_to_instagram, shared_shape
+from .shape import (MAX_ASPECT, MIN_ASPECT, STATUS_ASPECT, UNEVEN, clamp_to_instagram,
+                    shared_shape)
 
 STYLE = {"shape": "rounded", "radius": 0.025, "gap": 0.012, "margin": 0.025}
 PADDING = "#000000"   # matting reads better than white, especially next to HDR
@@ -147,7 +152,63 @@ def fill_in_layout(doc: dict, members) -> float:
     return waste / (W * H)
 
 
-def plan_slides(slides, target: float | None, mixed: bool = False) -> list[dict]:
+MAX_TRIM = 1 / 3   # most of a photo a status may cut; past this it is shown whole, over blur
+FACE_ROOM = 0.25   # space kept round a face, in face widths: the box stops short of the hair
+
+
+def frame_tile(aspect: float, cell: float, focus: dict | None = None) -> dict | None:
+    """How to fill a cell with a photo of another shape, or None if it should be shown whole.
+
+    The crop slides along the one direction there is anything to lose. It never cuts a face: if
+    they do not all fit, the photo is shown whole. Within that it goes where the eye does,
+    leaning to the middle so that a photo of nothing in particular is not cropped oddly.
+    """
+    focus = focus or {}
+    seen = min(aspect, cell) / max(aspect, cell)
+    if 1 - seen > MAX_TRIM:
+        return None
+    sideways = aspect > cell
+    lowest, highest = 0.0, 1 - seen
+    for left, top, right, bottom in focus.get("faces") or []:
+        a, b = (left, right) if sideways else (top, bottom)
+        room = FACE_ROOM * (b - a)
+        lowest = max(lowest, min(1.0, b + room) - seen)
+        highest = min(highest, max(0.0, a - room))
+    if lowest > highest + 1e-9:
+        return None
+
+    heat = focus.get("x" if sideways else "y") or [1.0]
+    total = sum(heat) or 1.0
+
+    def caught(start):
+        end, n = start + seen, len(heat)
+        return sum(v * max(0.0, min(end, (i + 1) / n) - max(start, i / n)) * n
+                   for i, v in enumerate(heat)) / total
+
+    steps = 60
+    middle = (1 - seen) / 2
+    start = max((lowest + (highest - lowest) * i / steps for i in range(steps + 1)),
+                key=lambda s: (round(caught(s) - 0.1 * abs(s - middle), 6), -abs(s - middle)))
+    pan = 1 - 2 * start / (1 - seen) if seen < 1 - 1e-6 else 0.0
+    pan = round(max(-1.0, min(1.0, pan)), 4)
+    return {"fit": "cover", "panX": pan if sideways else 0, "panY": 0 if sideways else pan}
+
+
+def trim_in_layout(doc: dict, members) -> float:
+    """The most any one photo on the slide loses to its crop. `doc` is a plan or a payload."""
+    canvas = doc["canvas"]["aspect"] if "canvas" in doc else doc["aspect"]
+    aspect_of = {m[key]: m["aspect"] for m in members for key in ("pid", "id") if m.get(key)}
+    most = 0.0
+    for t in doc["tiles"]:
+        a = aspect_of.get(t["mediaId"])
+        if a and t.get("fit") == "cover" and t["w"] > 0 and t["h"] > 0:
+            cell = t["w"] * canvas[0] / (t["h"] * canvas[1])
+            most = max(most, 1 - min(a, cell) / max(a, cell))
+    return most
+
+
+def plan_slides(slides, target: float | None, mixed: bool = False,
+                status: bool = False) -> list[dict]:
     """One plan per slide: canvas shape, and every tile's rect as a fraction of the canvas.
 
     `target` pins the shape for the whole carousel; None searches for the shape that suits the
@@ -155,12 +216,16 @@ def plan_slides(slides, target: float | None, mixed: bool = False) -> list[dict]
 
     `mixed` gives that up on purpose: every slide gets the shape that suits its own photos, and
     `target` is ignored.
+
+    `status` makes every slide 9:16 and trims photos to fill it; `target` is ignored there too.
     """
     per_slide = [_options([m["pid"] for m in s["members"]],
                           lambda i, s=s: next(m["aspect"] for m in s["members"] if m["pid"] == i))
                  for s in slides]
 
-    if mixed:
+    if status:
+        shapes = [STATUS_ASPECT] * len(per_slide)
+    elif mixed:
         shapes = [_search_shape([options]) for options in per_slide]
     else:
         shared = clamp_to_instagram(target) if target is not None else _search_shape(per_slide)
@@ -186,6 +251,15 @@ def plan_slides(slides, target: float | None, mixed: bool = False) -> list[dict]
                 "fit": "contain", "zoom": 1, "panX": 0, "panY": 0, "start": 0, "audio": False,
             } for it in items],
         })
+    if status:
+        for s, p in zip(slides, plans):
+            by_pid = {m["pid"]: m for m in s["members"]}
+            p["status"] = True
+            for t in p["tiles"]:
+                m = by_pid[t["mediaId"]]
+                t.update(frame_tile(m["aspect"], t["w"] * STATUS_ASPECT / t["h"], m.get("focus"))
+                         or {})
+            p["matted"] = any(t["fit"] == "contain" for t in p["tiles"])
     return plans
 
 
@@ -202,4 +276,4 @@ def _search_shape(per_slide) -> float:
     return best
 
 
-__all__ = ["plan_slides", "misfit", "fill_in_layout", "STYLE", "PADDING", "shared_shape"]
+__all__ = ["plan_slides", "misfit", "fill_in_layout", "frame_tile", "trim_in_layout", "STYLE", "PADDING", "shared_shape"]

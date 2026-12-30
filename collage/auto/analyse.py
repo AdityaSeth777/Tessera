@@ -1,9 +1,9 @@
 """Looking at a folder: what is in each file, and which files are worth posting.
 
 Apple's Vision framework does the seeing -- it runs on the machine, so nothing is uploaded and
-there is no key to buy. It gives four things per file: labels for what is in it, an aesthetics
-score, a count of faces, and a feature print, which is the vector the grouping compares to decide
-that two photos are of the same thing.
+there is no key to buy. It gives five things per file: labels for what is in it, an aesthetics
+score, the faces, where the eye goes, and a feature print, which is the vector the grouping
+compares to decide that two photos are of the same thing.
 
 Vision is macOS-only. Everything here degrades to a clear error rather than an import crash, so
 the rest of Tessera still runs where it is missing.
@@ -22,9 +22,10 @@ from .. import media
 CERTAIN_JUNK = {"screenshot", "qr_code", "barcode"}
 MAYBE_JUNK = {"document", "text", "paper", "receipt"}
 
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 #   Bump when a stored field changes meaning, so stale reads are dropped rather than trusted.
 #   3: clip orientation used to be read from the wrong side_data entry.
+#   4: `focus` added, which says where in the frame to look when a status has to trim.
 
 
 class VisionUnavailable(RuntimeError):
@@ -138,8 +139,38 @@ def has_gain_map(path: Path) -> bool:
 
 # ----------------------------------------------------------------- Apple Vision
 
+def _attention(request) -> dict:
+    """Where the eye goes, as how much of it falls in each column and each row of the frame.
+
+    A crop only ever slides one way, so the two sums are all it needs. Empty when Vision has
+    nothing to say, which leaves the crop in the middle.
+    """
+    import Quartz
+    obs = (request.results() or [None])[0]
+    if obs is None:
+        return {}
+    buf = obs.pixelBuffer()
+    Quartz.CVPixelBufferLockBaseAddress(buf, Quartz.kCVPixelBufferLock_ReadOnly)
+    try:
+        w, h = Quartz.CVPixelBufferGetWidth(buf), Quartz.CVPixelBufferGetHeight(buf)
+        stride = Quartz.CVPixelBufferGetBytesPerRow(buf)
+        raw = bytes(Quartz.CVPixelBufferGetBaseAddress(buf).as_buffer(stride * h))
+    finally:
+        Quartz.CVPixelBufferUnlockBaseAddress(buf, Quartz.kCVPixelBufferLock_ReadOnly)
+    heat = np.nan_to_num(np.frombuffer(raw, np.float32).reshape(h, -1)[:, :w])
+    return {"x": [round(float(v), 3) for v in heat.sum(0)],
+            "y": [round(float(v), 3) for v in heat.sum(1)]}
+
+
+def _face_box(observation) -> list[float]:
+    """Left, top, right, bottom as fractions of the frame. Vision measures up from the bottom."""
+    b = observation.boundingBox()
+    x, y, w, h = b.origin.x, b.origin.y, b.size.width, b.size.height
+    return [round(float(v), 4) for v in (x, 1 - y - h, x + w, 1 - y)]
+
+
 def look_at(path: Path) -> dict:
-    """What Vision makes of one image: labels, an aesthetics score, faces, and a feature print."""
+    """What Vision makes of one image: labels, aesthetics, faces, focus, and a feature print."""
     require()
     import Vision
     from Foundation import NSURL
@@ -150,7 +181,9 @@ def look_at(path: Path) -> dict:
     aesthetics = Vision.VNCalculateImageAestheticsScoresRequest.alloc().init()
     faces = Vision.VNDetectFaceRectanglesRequest.alloc().init()
     fingerprint = Vision.VNGenerateImageFeaturePrintRequest.alloc().init()
-    ok, err = handler.performRequests_error_([classify, aesthetics, faces, fingerprint], None)
+    attention = Vision.VNGenerateAttentionBasedSaliencyImageRequest.alloc().init()
+    ok, err = handler.performRequests_error_(
+        [classify, aesthetics, faces, fingerprint, attention], None)
     if not ok:
         raise RuntimeError(f"Vision could not read {path.name}: {err}")
     labels = {o.identifier(): float(o.confidence())
@@ -162,6 +195,8 @@ def look_at(path: Path) -> dict:
     return {"labels": labels,
             "aesthetics": float(score.overallScore()) if score else 0.0,
             "faces": len(faces.results() or []),
+            "focus": {**_attention(attention),
+                      "faces": [_face_box(f) for f in faces.results() or []]},
             "vector": vec / (np.linalg.norm(vec) or 1.0)}
 
 
