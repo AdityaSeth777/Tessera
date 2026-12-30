@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 from .. import color, gainmap, layout, media, render
-from . import IG_MAX_VIDEO_SECS, IG_WIDTH, MAX_LONG_EDGE
+from . import IG_MAX_VIDEO_SECS, IG_WIDTH, MAX_LONG_EDGE, STATUS_LONG_EDGE
 from .plan import PADDING, STYLE
 
 
@@ -95,7 +95,11 @@ def blurred_fill(src: Path, kind: str, out_w: int, out_h: int, dest: Path, hlg: 
 # ----------------------------------------------------------------- sizing
 
 def full_quality_width(plan: dict, source: dict) -> int:
-    """The widest canvas at which no photo is enlarged past its own pixels."""
+    """The widest canvas at which no photo is enlarged past its own pixels.
+
+    A status stops at STATUS_LONG_EDGE: the apps shrink it to a phone screen anyway.
+    """
+    longest = STATUS_LONG_EDGE if plan.get("status") else MAX_LONG_EDGE
     a = plan["aspect"][0]
     limit = float("inf")
     for tile in plan["tiles"]:
@@ -103,10 +107,12 @@ def full_quality_width(plan: dict, source: dict) -> int:
         if not px:
             continue          # an edit brought in a photo this slide didn't start with
         sw, sh = px
-        k = min(tile["w"] / sw, tile["h"] / (a * sh))     # contain scale per pixel of canvas width
+        # Scale per pixel of canvas width. Filling a cell enlarges a photo more than fitting in it.
+        pick = max if tile.get("fit") == "cover" else min
+        k = pick(tile["w"] / sw, tile["h"] / (a * sh)) * (tile.get("zoom") or 1)
         if k > 0:
             limit = min(limit, 1.0 / k)
-    return int(max(IG_WIDTH, min(MAX_LONG_EDGE * min(1.0, a), limit)))
+    return int(max(IG_WIDTH, min(longest * min(1.0, a), limit)))
 
 
 # ----------------------------------------------------------------- importing
@@ -131,7 +137,7 @@ def import_slides(slides, plans, scratch: Path, video_width: int = IG_WIDTH,
             tile = next(t for t in plan["tiles"] if t["mediaId"] == m["pid"])
             cell_w, cell_h = tile["w"] * canvas_w, tile["h"] * canvas_h
             use, name = m["path"], m["path"].name
-            if fill and abs(math.log(m["aspect"] / (cell_w / cell_h))) > 0.03:
+            if fill and tile["fit"] == "contain" and abs(math.log(m["aspect"] / (cell_w / cell_h))) > 0.03:
                 dest = scratch / f"fill-{m['pid']}{'.mov' if m['kind'] == 'video' else '.jpg'}"
                 made = blurred_fill(m["path"], m["kind"], round(cell_w), round(cell_h),
                                     dest, m.get("hlg", False))
@@ -175,8 +181,14 @@ def editor_state(slide: dict, plan: dict) -> dict:
     one photo re-flows its neighbours instead of leaving a hole. Both come out of the same plan.
     """
     by_pid = {m["pid"]: m for m in slide["members"] if m.get("id")}
-    tiles = {pid: {"id": pid, "mediaId": by_pid[pid]["id"], "fit": "contain", "zoom": 1,
-                   "panX": 0, "panY": 0, "floating": False, "rect": None, "rotation": 0,
+    placed = {t["mediaId"]: t for t in plan["tiles"]}
+
+    def crop(pid):
+        t = placed.get(by_pid[pid]["id"], {})
+        return {"fit": t.get("fit", "contain"), "zoom": t.get("zoom", 1),
+                "panX": t.get("panX", 0), "panY": t.get("panY", 0)}
+
+    tiles = {pid: {"id": pid, "mediaId": by_pid[pid]["id"], **crop(pid), "floating": False, "rect": None, "rotation": 0,
                    "z": 0, "start": 0, "audio": False}
              for pid in layout.leaves(plan["tree"]) if pid in by_pid}
     return {"canvas": {"format": "custom", "aspect": list(plan["aspect"]), "bg": PADDING},
@@ -195,7 +207,8 @@ def render_slide(slide, plan, out_dir: Path, index: int, log_dir: Path,
     payload = payload or payload_for(plan)
     ratio = payload["canvas"]["aspect"][0] / payload["canvas"]["aspect"][1]
     hdr = any(m.get("hdr") for m in slide["members"])
-    width = full_quality_width({"aspect": [ratio, 1], "tiles": payload["tiles"]},
+    width = full_quality_width({"aspect": [ratio, 1], "tiles": payload["tiles"],
+                                "status": plan.get("status")},
                                {m["id"]: m["px"] for m in slide["members"]})
     if slide["kind"] == "video":
         width = min(width, video_width)

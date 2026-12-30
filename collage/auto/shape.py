@@ -131,6 +131,30 @@ def clamp_to_instagram(aspect: float) -> float:
 MIN_ASPECT = 3 / 4     # Instagram's tallest carousel slide, and the one that fills the most feed
 MAX_ASPECT = 1.91      # and its widest
 IDEAL_ASPECT = 0.8     # 4:5; only ever a tiebreak when the shape is left open
+STATUS_ASPECT = 9 / 16 # a WhatsApp status or an Instagram story: the whole phone screen
+
+
+def read_shape(asked) -> tuple[float | None, bool, bool]:
+    """What someone asked for as a slide shape, as (shape, mixed, status).
+
+    Takes a number, a ratio such as 4:5, or auto, mixed, status or story. 9:16 is a status
+    however it is written, because a carousel cannot be that tall.
+    """
+    text = str("auto" if asked is None else asked).strip().lower()
+    if text in ("auto", "mixed"):
+        return None, text == "mixed", False
+    if text in ("status", "story"):
+        return STATUS_ASPECT, False, True
+    try:
+        w, colon, h = text.partition(":")
+        value = float(w) / float(h if colon else 1)
+        if not 0 < value < math.inf:
+            raise ValueError
+    except (ValueError, ZeroDivisionError):
+        raise ValueError(f"{asked!r} isn't a slide shape. Use a ratio such as 3:4 or 0.75, "
+                         "or auto, mixed or status.") from None
+    status = abs(value - STATUS_ASPECT) < 0.005
+    return (STATUS_ASPECT if status else value), False, status
 
 
 def shared_shape(groups, aspects, steps: int = 120) -> float:

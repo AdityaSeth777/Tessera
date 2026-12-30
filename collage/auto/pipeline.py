@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import media, render
-from . import MAX_SLIDES, ONE_SLIDE_MAX, analyse, build, group
-from .plan import fill_in_layout, plan_slides
+from . import DEFAULT_OUT, MAX_SLIDES, ONE_SLIDE_MAX, analyse, build, group
+from .plan import fill_in_layout, plan_slides, trim_in_layout
+from .shape import STATUS_ASPECT
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Options:
     out: Path
     shape: float | None = 0.75     # None searches for the shape that suits the set
     mixed: bool = False            # each slide its own shape; `shape` should then be None
+    status: bool = False           # 9:16, trimmed to fill a phone screen; fixes the shape
     one_post: bool = True
     one_slide: bool = False        # every photo on a single slide, up to ONE_SLIDE_MAX
     tight: float = 0.55
@@ -38,6 +40,16 @@ class Options:
     video_width: int = 1080
     rescan: bool = False
 
+    def __post_init__(self):
+        if self.status:
+            self.shape, self.mixed = STATUS_ASPECT, False
+
+
+def default_out(folder: Path, status: bool = False) -> Path:
+    """Where a folder's slides go. Writing clears the slides already there, so a status has a
+    folder of its own instead of replacing the feed post made from the same photos."""
+    return DEFAULT_OUT.expanduser() / (f"{folder.name} status" if status else folder.name)
+
 
 @dataclass
 class Result:
@@ -49,6 +61,7 @@ class Result:
     rendered: list = field(default_factory=list)
     shape: float = 0.75            # the first slide's; with `mixed`, the others may differ
     mixed: bool = False
+    status: bool = False
     library: Path | None = None
     seconds: float = 0.0
 
@@ -223,8 +236,8 @@ def scan(opts: Options, progress=None) -> Result:
         m["pid"] = f"m{n}"
 
     say(stage="plan", total=len(res.slides))
-    res.plans = plan_slides(res.slides, opts.shape, opts.mixed)
-    res.mixed = opts.mixed
+    res.plans = plan_slides(res.slides, opts.shape, opts.mixed, opts.status)
+    res.mixed, res.status = opts.mixed, opts.status
     res.shape = res.plans[0]["aspect"][0] if res.plans else (opts.shape or 0.75)
     res.seconds = time.time() - started
     return res
@@ -290,11 +303,13 @@ def save_plans(res: Result, out_dir: Path, payloads=None) -> Path:
         "library": str(res.library),
         "shape": res.shape,
         "mixed": res.mixed,
+        "status": res.status,
         "slides": [{
             "index": i,
             "kind": s["kind"],
             "about": group.describe(s),
             "fill": round(fill_in_layout((payloads or {}).get(i) or p, s["members"]), 4),
+            "trim": round(trim_in_layout((payloads or {}).get(i) or p, s["members"]), 4),
             "members": [{"id": m.get("id"), "name": m["path"].name, "aspect": m["aspect"]}
                         for m in s["members"]],
             "payload": (payloads or {}).get(i) or build.payload_for(p),

@@ -15,6 +15,7 @@ const SHAPES = [
   { id: '1', label: '1:1', sub: 'square' },
   { id: 'auto', label: 'Auto', sub: 'whatever suits the folder' },
   { id: 'mixed', label: 'Mixed', sub: 'each slide shaped to its own photos' },
+  { id: 'status', label: 'Status / Story', sub: '9:16, fills a phone screen' },
 ];
 
 const api = async (method, url, body) => {
@@ -54,7 +55,7 @@ async function open() {
     h('h1', {}, 'Auto post'),
     h('p', { class: 'sub' },
       'Point Tessera at a folder of photos and clips. It sorts them into one carousel, puts the ',
-      'ones that belong together on a slide, and shapes each slide so nothing has to be cropped. ',
+      'ones that belong together on a slide, and shapes each slide so nothing has to be cropped, unless you ask for a status or story. ',
       'The folder is only read.'),
     body);
   closeOverlay = ctx.modal(wrap, { onClose: () => { closeOverlay = null; } });
@@ -90,8 +91,9 @@ function setupView(st) {
   const chips = h('div', { class: 'chips' });
   const shapeHint = h('p', { class: 'hint' });
   const drawChips = () => {
-    shapeHint.textContent = opts.shape === 'mixed'
-      ? 'Each slide gets the shape that suits its own photos. Best for posting them separately: Instagram shows a carousel at one shape.'
+    shapeHint.textContent = opts.shape === 'status'
+      ? 'For a WhatsApp status or an Instagram story. Slides fill the phone screen, so photos are trimmed by up to a third, keeping faces and the main subject. A photo that would lose more is shown whole over blur.'
+      : opts.shape === 'mixed' ? 'Each slide gets the shape that suits its own photos. Best for posting them separately: Instagram shows a carousel at one shape.'
       : 'Every slide in a carousel shares one shape, which is what lets Instagram keep the HDR.';
     chips.innerHTML = '';
     for (const s of SHAPES) {
@@ -113,7 +115,7 @@ function setupView(st) {
   // One slide has no neighbours to match, so it starts from the shape its photos want.
   const oneSlide = check('Put every photo on one slide (up to 10, clips left out)', (v) => {
     opts.oneSlide = v;
-    opts.shape = v ? 'auto' : '0.75';
+    if (opts.shape !== 'status') opts.shape = v ? 'auto' : '0.75';
     drawChips();
   });
 
@@ -253,7 +255,9 @@ function postView() {
       status.innerHTML = '';
       status.append(h('div', { class: 'done-box' },
         h('b', {}, `${n} slide${n === 1 ? '' : 's'} written in ${job.elapsed.toFixed(0)}s`),
-        h('p', { class: 'hint' }, 'Post them in filename order. Clips have no sound, so add music in Instagram.'),
+        h('p', { class: 'hint' }, post.status
+          ? 'Post each one as its own status or story, in filename order. Clips have no sound, so add music when you post.'
+          : 'Post them in filename order. Clips have no sound, so add music in Instagram.'),
         h('p', { class: 'hint' }, 'Saved to:'), h('code', {}, job.folderDisplay || job.folder),
         ctx.caps.canReveal ? h('div', { class: 'row' },
           h('button', { class: 'ghost small', onclick: () => api('POST', '/api/auto/reveal') }, 'Show in Finder')) : null));
@@ -304,7 +308,7 @@ function note(title, lines) {
 }
 
 function ratioLabel(a) {
-  const near = [[0.75, '3:4'], [0.8, '4:5'], [1, '1:1'], [4 / 3, '4:3'], [1.91, '1.91:1']];
+  const near = [[9 / 16, '9:16'], [0.75, '3:4'], [0.8, '4:5'], [1, '1:1'], [4 / 3, '4:3'], [1.91, '1.91:1']];
   for (const [v, l] of near) if (Math.abs(a - v) < 0.01) return l;
   return `${a.toFixed(2)}:1`;
 }
@@ -343,6 +347,7 @@ function slideThumb(slide) {
         left: t.x * 100 + '%', top: t.y * 100 + '%',
         width: t.w * 100 + '%', height: t.h * 100 + '%',
         objectFit: t.fit === 'cover' ? 'cover' : 'contain',
+        objectPosition: `${50 - 50 * (t.panX || 0)}% ${50 - 50 * (t.panY || 0)}%`,
       },
     }));
   }

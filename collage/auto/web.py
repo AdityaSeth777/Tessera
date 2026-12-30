@@ -18,8 +18,9 @@ from pathlib import Path
 from flask import Blueprint, abort, jsonify, request, send_from_directory
 
 from .. import media, settings
-from . import DEFAULT_OUT, MAX_SLIDES, analyse, build, group, pipeline
+from . import MAX_SLIDES, analyse, build, group, pipeline
 from .pipeline import Options
+from .shape import read_shape
 
 bp = Blueprint("auto", __name__, url_prefix="/api/auto")
 
@@ -57,6 +58,7 @@ def _post_view() -> dict | None:
         "library": str(res.library),
         "shape": res.shape,
         "mixed": res.mixed,
+        "status": res.status,
         "seconds": round(res.seconds, 1),
         "skipped": [{"name": n, "why": w} for n, w in res.skipped],
         "twins": [{"name": n, "same": s} for n, s in res.twins],
@@ -155,13 +157,17 @@ def _options(body: dict) -> Options:
     folder = Path(str(body.get("folder", ""))).expanduser()
     if not folder.is_dir():
         abort(400, "That isn't a folder on this Mac.")
-    shape = body.get("shape", 0.75)
+    try:
+        shape, mixed, status = read_shape(body.get("shape", 0.75))
+    except ValueError as e:
+        abort(400, str(e))
     out = body.get("out")
     opts = Options(
         folder=folder.resolve(),
-        out=Path(out).expanduser() if out else DEFAULT_OUT.expanduser() / folder.name,
-        shape=None if shape in (None, "auto", "mixed") else float(shape),
-        mixed=shape == "mixed",
+        out=Path(out).expanduser() if out else pipeline.default_out(folder.resolve(), status),
+        shape=shape,
+        mixed=mixed,
+        status=status,
         one_post=not bool(body.get("severalPosts")),
         one_slide=bool(body.get("oneSlide")),
         tight=float(body.get("tight", 0.55)),

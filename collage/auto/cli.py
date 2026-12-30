@@ -5,17 +5,28 @@ import sys
 from pathlib import Path
 
 from . import DEFAULT_OUT, MAX_SLIDES, ONE_SLIDE_MAX, analyse, group
-from .pipeline import Options, finish, forget_folder, library_for, library_size, scan
+from .pipeline import Options, default_out, finish, forget_folder, library_for, library_size, scan
+from .shape import read_shape
 
 HELP = """\
 Sort a folder of photos and clips into one Instagram carousel.
 
   tessera auto ~/Pictures/Trip            make the post
   tessera auto ~/Pictures/Trip --plan     show what it would make, render nothing
+  tessera auto ~/Pictures/Trip --shape status   for a WhatsApp status or an Instagram story
 
 Photos that belong together share a slide, and a slide's shape is worked out so nothing has to be
-cropped. The folder is only read: files are copied, never moved, and nothing in it is changed.
+cropped; a status is the exception, and trims them to fill the phone. The folder is only read: files are copied, never moved, and nothing in it is changed.
 """
+
+
+def _shape(text: str) -> str:
+    """Check --shape while argparse can still answer with a sentence instead of a traceback."""
+    try:
+        read_shape(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+    return text
 
 
 def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -23,7 +34,7 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     # A post per folder, because writing the slides clears the ones already in the folder: a flat
     # default would mean a second folder quietly replacing the first folder's post.
     p.add_argument("--out", type=Path, default=None,
-                   help=f"where to write (default {DEFAULT_OUT}/<folder name>)")
+                   help=f"where to write (default {DEFAULT_OUT}/<folder name>, plus ' status' for a status)")
     p.add_argument("--plan", action="store_true", help="show the slides and render nothing")
     p.add_argument("--limit", type=int, help="only look at the first N files")
     p.add_argument("--tight", type=float, default=0.55,
@@ -34,8 +45,9 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
                    help="how much looks, subject and time each count")
     p.add_argument("--reach", type=float, default=group.REACH,
                    help="how far outside a slide's subject to look when only fill would fix its shape")
-    p.add_argument("--shape", default=None,
-                   help="slide shape, width/height (0.75 = 3:4, the most feed); "
+    p.add_argument("--shape", default=None, type=_shape,
+                   help="slide shape, as 3:4 or 0.75 (the most feed); 'status' or 'story' fills a "
+                        "phone screen at 9:16, trimming each photo by up to a third; "
                         "'auto' picks whatever suits the folder; 'mixed' shapes each slide to its "
                         "own photos, for posting them separately (default 0.75, or auto with --one-slide)")
     p.add_argument("--video-width", type=int, default=1080,
@@ -58,12 +70,13 @@ def add_arguments(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 def _options(a) -> Options:
     folder = a.folder.expanduser().resolve()
-    shape = str(a.shape or ("auto" if a.one_slide else 0.75)).lower()
+    shape, mixed, status = read_shape(a.shape or ("auto" if a.one_slide else 0.75))
     return Options(
         folder=folder,
-        out=a.out.expanduser() if a.out else DEFAULT_OUT.expanduser() / folder.name,
-        shape=None if shape in ("auto", "mixed") else float(shape),
-        mixed=shape == "mixed",
+        out=a.out.expanduser() if a.out else default_out(folder, status),
+        shape=shape,
+        mixed=mixed,
+        status=status,
         one_post=not a.several_posts,
         one_slide=a.one_slide,
         tight=a.tight,
@@ -130,13 +143,15 @@ def main(argv=None) -> int:
 
     collages = sum(1 for s in res.slides if len(s["members"]) > 1)
     print(f"\n  {len(res.slides)} slides ({collages} collages, {len(res.slides) - collages} single)"
-          + (", each its own shape" if res.mixed else f" at {res.shape:.3f}:1"))
-    from .plan import fill_in_layout
+          + (", each its own shape" if res.mixed
+             else " at 9:16, for a status or story" if res.status else f" at {res.shape:.3f}:1"))
+    from .plan import fill_in_layout, trim_in_layout
     for i, (s, p) in enumerate(zip(res.slides, res.plans), 1):
         fill = fill_in_layout(p, s["members"])
         what = f"{len(s['members'])} {s['kind']}{'s' if len(s['members']) > 1 else ''}"
         ratio = f"{p['aspect'][0]:.3f}:1  " if res.mixed else ""
-        print(f"   {i:2}. {what:10} {ratio}{fill * 100:3.0f}% fill  {group.describe(s)}")
+        trim = f"  {trim_in_layout(p, s['members']) * 100:2.0f}% trimmed" if res.status else ""
+        print(f"   {i:2}. {what:10} {ratio}{fill * 100:3.0f}% fill{trim}  {group.describe(s)}")
         for m in s["members"]:
             print(f"         {m['name']}")
 
