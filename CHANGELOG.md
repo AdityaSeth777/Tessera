@@ -4,6 +4,8 @@ All notable changes to Tessera are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
 - **WhatsApp status and Instagram story slides in Auto post.** `tessera auto <folder> --shape status` (or `story`, or `9:16`), or **Status / Story** under Slide shape in the Auto post dialog, makes 9:16 slides that fill a phone screen. Add `--one-slide` for a single status.
   - Photos are trimmed to fill the screen, by up to a third each. The crop keeps faces and follows whatever draws the eye, instead of always taking the middle. A photo that would lose more than a third, or a face, is shown whole over a blurred copy of itself.
